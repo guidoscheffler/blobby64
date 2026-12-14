@@ -104,7 +104,8 @@ is never called by the engine. Only the normal `mistake` binding awards a
 point in Tennis.
 
 `./dev test` checks both sides of each rule, mirrored play, replay after a
-bounce, CPU movement restrictions and EEPROM records. `./dev test-rom` also
+bounce, CPU movement restrictions, CPU rallies under the rules that limit
+touches or jumps and EEPROM records. `./dev test-rom` also
 checks a live Firewall wall point and ground fault, Jumping Jack after
 READY, a Blitz win and rematch, and the saved rule across cold boot and
 Reset to Defaults. See the captures in `build/test-results/`.
@@ -172,6 +173,57 @@ Easy against Very Easy Defensive (10 of 16 matches) and Hard against Medium
 Balanced (14 of 16). Against Hard Defensive, Hard Offensive sends 14% of its
 balls short and 72% off the back wall; Hard Balanced sends 56% short, 10%
 deep and 29% off the back wall.
+
+### Rule play
+
+The desktop bots do not know which rule set is active. Here the CPU is told
+the rule. Default, Classic, Blitz, Firewall and Back Defence play as described
+above. In the five rules that limit touches or jumps, all three styles play
+through Hyp014's contact search, and the style only chooses where the ball
+should go: Defensive returns into the middle of the opponent's half,
+Offensive drives the ball and Balanced places it short, deep or off the wall.
+
+- One Hit Wonder and Tennis: every touch, including the serve, is planned as
+  the last one and has to cross the net without touching the tape. After its
+  touch the bot steps out of the ball's way. In Tennis the search follows the
+  ball through its one allowed bounce; the bot sees that bounce on the court
+  like a player does. Very Easy and Easy stand 26 units behind the ball they
+  receive from the ground so that it leaves forward.
+- The Double: the first touch is a set that stays on the bot's side for at
+  least 45 ticks, the second goes over. The serve is such a set.
+- Jumping Jack: the blobby jumps on its own, so the bot only chooses where to
+  stand. From up to 48 spots it follows its forced jumps to the first contact
+  with the ball, including the repeat contacts of a rising blobby, and keeps
+  the spot with the best shot. It holds that line for 8 ticks after a touch.
+  While a dead ball settles, the next server walks to its serve spot, because
+  the blobby jumps the moment the ball is reset. The half-second serve delay
+  of a CPU still holds back its steering, not the jump.
+- Sticky Mode: the search only considers contacts from the ground.
+
+In these rules, and in Classic, each bot tires up to six seconds sooner or
+later in every rally. Without that, two equal bots tire on the same ball and
+trade points indefinitely.
+
+`./dev rules-lab [RULE]` plays mirror matches for every rule, four tiers and
+three styles (six seeds each) and prints balls over the net per rally,
+rallies lost to a touch fault and rallies the server lost early. Balls over
+the net per rally, Hard and Godlike:
+
+| Rule | Hard Def. | Hard Off. | Hard Bal. | Godlike Def. | Godlike Off. | Godlike Bal. |
+| --- | --- | --- | --- | --- | --- | --- |
+| Default | 28.2 | 18.6 | 23.1 | 73.0 | 96.4 | 87.0 |
+| One Hit Wonder | 24.6 | 10.6 | 19.3 | 77.2 | 114.1 | 125.2 |
+| Tennis | 28.8 | 9.5 | 18.0 | 79.6 | 61.4 | 115.7 |
+| The Double | 16.4 | 4.6 | 9.0 | 71.8 | 22.5 | 34.9 |
+| Jumping Jack | 17.2 | 12.7 | 11.4 | 36.9 | 19.3 | 15.9 |
+| Sticky Mode | 14.2 | 13.4 | 11.5 | 13.9 | 26.1 | 23.5 |
+
+Before the CPU knew the rule, the same matches gave 0.0 to 1.3 balls per
+rally in One Hit Wonder and Tennis, 1.6 to 2.7 in The Double and 0.0 to 4.7
+in Jumping Jack, and Defensive could not serve in One Hit Wonder, Tennis,
+Jumping Jack or Sticky Mode. Easy still cannot read a ball off its back
+wall, which in the one-touch rules costs it the rally. Two Godlike bots need
+well over an hour for a Classic match.
 
 ### Background
 

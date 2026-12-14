@@ -123,7 +123,10 @@ human on the left against a Balanced, Medium CPU on the right.
 
 The CPU uses the same inputs, physics and rules as a human. Its mistakes come
 from reading the ball late and, below Godlike, from the occasional lapse or
-misjudged ball, most often against a flat, fast shot.
+misjudged ball, most often against a flat, fast shot. It knows the active
+rule set: it returns in one touch in One Hit Wonder and Tennis, sets and hits
+in The Double, steers under its forced jumps in Jumping Jack and plays from
+the ground in Sticky Mode.
 
 ## Development
 
@@ -157,6 +160,7 @@ CPU tuning and match recording:
 | `./dev analyze [-v] [FILE...]` | Tuning statistics per match and matchup; defaults to `blobby64-recording-*.log` |
 | `./dev shot-lab [FILE]` | Play `SHOT` lines against every CPU tier, style and seat |
 | `./dev cpu-lab` | Seeded CPU matches: tier ordering, termination and shot mix |
+| `./dev rules-lab [RULE]` | CPU mirror matches per rule set: rally length and faults |
 
 ### Project layout
 

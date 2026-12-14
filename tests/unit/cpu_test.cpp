@@ -663,7 +663,14 @@ int testServeDelayAfterBallReset() {
                 CHECK(match.physics().ballPosition().x == kServeRightX);
 
                 game.setHumanInput(kSideRight, {false, false, true});
-                if (isCpu) {
+                if (isCpu && rule == Ruleset::kJumpingJack) {
+                    // The rule's forced jump is not held back: the waiting
+                    // server jumps at once and only its steering stays neutral.
+                    const fx_t startX = match.physics().blobPosition(kSideRight).x;
+                    game.step();
+                    CHECK(match.blobJump(kSideRight));
+                    CHECK(match.physics().blobPosition(kSideRight).x == startX);
+                } else if (isCpu) {
                     const fx_t startX = match.physics().blobPosition(kSideRight).x;
                     const int delay = (rate + 1) / 2;
                     for (int i = 0; i < delay; ++i) {
@@ -693,6 +700,103 @@ int testServeDelayAfterBallReset() {
     return 0;
 }
 
+// How CPU-vs-CPU rallies go under a rule set (the measure of ./dev rules-lab).
+struct RulePlay {
+    int matches = 0, finished = 0, rallies = 0, crossings = 0, touchFaults = 0, serveLost = 0;
+};
+
+void playRule(RulePlay& play, Ruleset rules, PlayerConfig player, int scoreToWin,
+              std::uint32_t seed) {
+    GameOptions options;
+    options.rules = rules;
+    options.scoreToWin = scoreToWin;
+    options.players[kSideLeft] = options.players[kSideRight] = player;
+    Game game;
+    game.configure(options, seed);
+    game.startMatch(false);
+    const Match& match = game.match();
+    Side half = kSideNone;
+    int crossed = 0;
+    for (int step = 0; step < kStepCap && match.winningPlayer() == kSideNone; ++step) {
+        const Side server = match.servingPlayer();
+        game.step();
+        MatchEventOut events[Game::kMaxOutEvents];
+        const int n = game.pollEvents(events, Game::kMaxOutEvents);
+        for (int e = 0; e < n; ++e) {
+            if (events[e].type != MatchEventType::kPlayerError) continue;
+            ++play.rallies;
+            play.crossings += crossed;
+            play.touchFaults += events[e].reason == PointReason::kTouches;
+            play.serveLost += crossed < 2 && events[e].side == server;
+            crossed = 0;
+            half = kSideNone;
+        }
+        if (match.getBallDown() || !match.getBallActive()) continue;
+        const Side now = match.physics().ballPosition().x < kNetPositionX ? kSideLeft : kSideRight;
+        if (half != kSideNone && now != half) ++crossed;
+        half = now;
+    }
+    ++play.matches;
+    play.finished += match.winningPlayer() != kSideNone;
+}
+
+int testRulePlay() {
+    // The CPU knows the rule set: in the rules that limit touches or jumps it
+    // still keeps the ball in play and does not lose its rallies to the rule.
+    struct Expect {
+        const char* name;
+        Ruleset rules;
+        int crossings;   // least balls over the net per rally, Hard
+        int touchFaults; // most rallies lost to a touch fault, percent (Hard)
+        int godlike;     // least balls over the net per rally, Godlike Defense
+    };
+    const Expect expect[] = {
+        {"one hit wonder", Ruleset::kOneHitWonder, 5, 30, 25},
+        {"tennis", Ruleset::kTennis, 5, 30, 25},
+        {"the double", Ruleset::kTheDouble, 2, 100, 25},
+        {"jumping jack", Ruleset::kJumpingJack, 6, 100, 15},
+        {"sticky mode", Ruleset::kStickyMode, 6, 100, 6},
+    };
+    for (const Expect& e : expect) {
+        for (int style = 0; style < kCpuStyleCount; ++style) {
+            RulePlay hard;
+            for (int seed = 1; seed <= 3; ++seed)
+                playRule(hard, e.rules, cpu(style, int(CpuLevel::kHard)), 7, seed * 7919u);
+            const bool ok = hard.finished == hard.matches &&
+                            hard.crossings >= e.crossings * hard.rallies &&
+                            hard.touchFaults * 100 <= e.touchFaults * hard.rallies &&
+                            hard.serveLost * 5 <= hard.rallies;
+            if (!ok) {
+                std::printf("FAIL %s hard %s: finished %d/%d, %d rallies, %d crossings, "
+                            "%d touch faults, %d serves lost\n", e.name, kStyles[style],
+                            hard.finished, hard.matches, hard.rallies, hard.crossings,
+                            hard.touchFaults, hard.serveLost);
+                return __LINE__;
+            }
+        }
+        RulePlay best;
+        for (int seed = 1; seed <= 2; ++seed)
+            playRule(best, e.rules, cpu(int(CpuStyle::kDefense), int(CpuLevel::kGodlike)), 3,
+                     seed * 104729u);
+        if (best.finished != best.matches || best.crossings < e.godlike * best.rallies) {
+            std::printf("FAIL %s godlike defense: finished %d/%d, %d rallies, %d crossings\n",
+                        e.name, best.finished, best.matches, best.rallies, best.crossings);
+            return __LINE__;
+        }
+        // Every tier and style gets through a match under the rule.
+        for (int level = 0; level < kCpuLevelCount; ++level) {
+            RulePlay any;
+            playRule(any, e.rules, cpu(level % kCpuStyleCount, level), 5, (level + 3) * 31337u);
+            if (!any.finished) {
+                std::printf("FAIL %s %s did not finish\n", e.name, kLevels[level]);
+                return __LINE__;
+            }
+        }
+    }
+    std::printf("PASS rule play (5 rule sets, every style)\n");
+    return 0;
+}
+
 } // namespace
 
 int test_cpu() {
@@ -706,6 +810,7 @@ int test_cpu() {
     rc |= testCommitment();
     rc |= testRecordedShots();
     rc |= testCpuMatchTermination();
+    rc |= testRulePlay();
     rc |= testDifficultyOrdering();
     rc |= testStrongerTiersRallyLonger();
     rc |= testStylesPlaceDifferently();

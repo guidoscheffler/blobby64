@@ -48,11 +48,22 @@ struct Shot {
     int aim, tolerance;
     int low = 0, high = 0;
     bool bank = false; // must come off the opponent's back wall
+    bool keep = false; // a set: the ball stays on the bot's side
+    bool clean = false; // must not touch the net on its way
 };
 
 constexpr Shot kShort{452, 36};
 constexpr Shot kDeep{744, 36};
 constexpr Shot kBank{620, 110, 0, 0, true};
+// Blobby 64 rule play: a set the bot can walk under, and safe returns into
+// the middle of the opponent's half.
+constexpr Shot kSet{240, 90, 0, 0, false, true};
+constexpr Shot kSafe[3] = {{600, 100}, {520, 70}, {690, 70}};
+constexpr int kSetFlight = 45; // ticks a set has to stay in the air
+
+// The believed flight of the ball for the Jumping Jack search. One buffer
+// serves both bots: a plan is made and used up within one update.
+Vec2 gPath[horizon + 1];
 
 // OnGame's opening attack, set, placement and follow-up choices.
 Shot tactic(int p, int touches) {
@@ -97,21 +108,31 @@ Shot aimAway(Shot shot, int p, fx_t opponent) {
 // Project an outgoing head hit to the script's 220-high landing target.
 // Compare heights at both lips of the net for a driven attack. Every tier
 // knows the court when it aims its own shot.
-int quality(Shot shot, Vec2 ball, Vec2 normal) {
+// The ball leaves a contact along `normal` at the fixed hit speed and is
+// displaced one step (Physics::handleBlobbyBallCollision).
+void strike(Vec2& ball, Vec2& v, Vec2 normal) {
     fx_normalise(normal.x, normal.y);
-    Vec2 v{fx_mul(normal.x,kBallCollisionVelocity), fx_mul(normal.y,kBallCollisionVelocity)};
+    v = {fx_mul(normal.x,kBallCollisionVelocity), fx_mul(normal.y,kBallCollisionVelocity)};
     ball += v;
+}
+
+int flight(Shot shot, Vec2 ball, Vec2 v) {
     bool attack = shot.high != 0;
     bool banked = false;
-    for (int i = 0; i < horizon; ++i) {
+    int i = 0;
+    for (; i < horizon; ++i) {
         if (ball.x >= unit(380) && ball.x <= unit(420)) {
             fx_t clearance = kNetSpherePosition - reach - ball.y;
             if (clearance < unit(shot.low) || clearance > unit(shot.high)) attack = false;
         }
         if (ball.y >= unit(380) && v.y > 0) break;
         const bool outward = v.x > 0;
-        Physics::stepBallOnly(ball, v);
+        if (Physics::stepBallUnread(ball, v, 0) & Physics::kHitNet && shot.clean) return 1;
         banked |= outward && v.x < 0 && ball.x > unit(700);
+    }
+    if (shot.keep) {
+        if (ball.x > unit(360) || i < kSetFlight) return 1;
+        return fx_abs(ball.x-unit(shot.aim)) < unit(shot.tolerance) ? 4 : 2;
     }
     if (attack && ball.x > unit(432)) return 4;
     if (!shot.high && fx_abs(ball.x-unit(shot.aim)) < unit(shot.tolerance) &&
@@ -119,9 +140,37 @@ int quality(Shot shot, Vec2 ball, Vec2 normal) {
     if (fx_abs(ball.x-unit(600)) < unit(100)) return 3;
     return ball.x > unit(432) ? 2 : 1;
 }
+
+int quality(Shot shot, Vec2 ball, Vec2 normal) {
+    Vec2 v;
+    strike(ball, v, normal);
+    return flight(shot, ball, v);
+}
+
+// The shot for this touch: the style's own choice, within the touches the
+// rule leaves (`budget`).
+Shot pickShot(CpuStyle style, int budget, bool readsOpponent, int choice, int touches,
+              fx_t opponent) {
+    Shot shot;
+    if (budget == 2 && touches == 0) {
+        shot = kSet;
+        shot.clean = true;
+        return shot;
+    }
+    if (style == CpuStyle::kDefense) shot = kSafe[choice < 400 ? 0 : choice < 700 ? 1 : 2];
+    else if (budget < kMaxTouches)
+        shot = style == CpuStyle::kPlacement ? placement(choice, 2) : tactic(500 + choice/2, 0);
+    else shot = style == CpuStyle::kPlacement ? placement(choice, touches) : tactic(choice, touches);
+    if (readsOpponent) shot = aimAway(shot, choice, opponent);
+    // With no touch to spare, a ball off the net tape is a gamble.
+    shot.clean = budget < kMaxTouches;
+    return shot;
+}
 } // namespace
 
 void CpuBot::hypServe(bool serving, bool ready) noexcept {
+    // Rule play: a new shot choice for every rally, also after an ace.
+    if (mPlanner && mHyp.touches) mHyp.choice = mRng.range(1000);
     mHyp.remaining = mHyp.block = mHyp.touches = 0;
     fx_t x = mPerceived.blobPos[0].x;
     if (fx_abs(grid(0,x)-x) > kFxOne) {
@@ -132,7 +181,10 @@ void CpuBot::hypServe(bool serving, bool ready) noexcept {
         moveTo(home);
         return;
     }
-    const int offset = mHyp.serve < 3 ? 8 : mHyp.serve < 7 ? -10 : -5;
+    int offset = mHyp.serve < 3 ? 8 : mHyp.serve < 7 ? -10 : -5;
+    // A one-touch serve has to cross the net; The Double serves a set.
+    if (mBudget == 1 && offset > 0) offset = -10;
+    if (mBudget == 2) offset = -1;
     mWantJump = moveTo(unit(198) + offset*kBlobbySpeed) && ready;
 }
 
@@ -140,14 +192,19 @@ void CpuBot::hypPlan(int touches) noexcept {
     auto& h = mHyp;
     const Vec2 blob = mPerceived.blobPos[0];
     Vec2 ball = mPerceived.ballPos, v = mPerceived.ballVel;
-    Shot shot = mStyle == CpuStyle::kPlacement ? placement(h.choice, touches)
-                                               : tactic(h.choice, touches);
-    if (mTier.readsOpponent) shot = aimAway(shot, h.choice, mPerceived.blobPos[1].x);
+    const Shot shot = pickShot(mStyle, mBudget, mTier.readsOpponent, h.choice, touches,
+                               mPerceived.blobPos[1].x);
+    // The search below thinks in upstream's three touches.
+    touches += kMaxTouches - mBudget;
     h.jumpIn = -1;
+    h.score = 0;
     h.remaining = horizon;
     h.target = home;
     int best = 0;
-    int age = 33;
+    const int highest = mGroundOnly ? 0 : 33;
+    int age = highest;
+    // Tennis: the ball may bounce once on the bot's side before the return.
+    int bounces = mRules == Ruleset::kTennis && touches == kMaxTouches - 1 && !mBounced;
     // Allow time to land before starting a new jump.
     fx_t y = blob.y, vy = mPerceived.blobVel[0].y;
     int land = 0;
@@ -159,7 +216,12 @@ void CpuBot::hypPlan(int touches) noexcept {
     for (int t = 1; t <= horizon; ++t) {
         Vec2 prev = ball;
         stepBelief(ball,v,t-1);
-        if (ball.y >= kBallGroundRestY) break;
+        if (ball.y >= kBallGroundRestY) {
+            if (!bounces || ball.x > kNetPositionX) break;
+            bounces = 0;
+            age = highest;
+            continue;
+        }
         if (v.y <= 0) continue;
         // A ball descending at the tape needs an interception or a block.
         if (!best && ball.y >= kNetSpherePosition-reach && ball.y < kNetSpherePosition && fx_abs(ball.x-kNetPositionX) < reach) {
@@ -214,7 +276,7 @@ void CpuBot::hypPlan(int touches) noexcept {
                     if (normal.lenSqWide() < fx_wide(radius)*radius) {
                         int score = quality(shot, contact, normal);
                         if (score > best) {
-                            best = score;
+                            best = h.score = score;
                             h.target = x;
                             h.jumpIn = jump ? t-jump+1 : -1;
                             h.remaining = t+extra;
@@ -226,7 +288,108 @@ void CpuBot::hypPlan(int touches) noexcept {
                 if (best == 4) return;
             }
         }
-        if (age < 0 || prev.y >= unit(380)) break;
+        if ((age < 0 || prev.y >= unit(380)) && !bounces) break;
+    }
+}
+
+// Jumping Jack: the blobby jumps on its own, so the bot can only choose where
+// it stands. Follow the forced jumps from each reachable spot to the first
+// contact with the believed ball and keep the spot with the best shot.
+void CpuBot::jackPlan(int touches) noexcept {
+    auto& h = mHyp;
+    const Vec2 blob = mPerceived.blobPos[0];
+    const Shot shot = pickShot(mStyle, mBudget, mTier.readsOpponent, h.choice, touches,
+                               mPerceived.blobPos[1].x);
+    h.jumpIn = -1;
+    h.block = 0;
+    h.score = 0;
+    h.remaining = 8; // nothing in reach yet: look again soon
+    Vec2 ball = mPerceived.ballPos, v = mPerceived.ballVel;
+    const fx_t top = kJumpApexY - head;
+    fx_t lo = kRightPlane, hi = 0;
+    int n = 0;
+    while (n < horizon) {
+        stepBelief(ball, v, n);
+        gPath[++n] = ball;
+        if (ball.y >= kBallGroundRestY) break;
+        if (ball.x < kNetPositionX + kBallRadius && ball.y > top) {
+            lo = fx_min(lo, ball.x);
+            hi = fx_max(hi, ball.x);
+        }
+    }
+    if (hi < lo) {
+        h.target = home;
+        return;
+    }
+    // Without a contact, wait a little behind where the ball comes down.
+    h.target = fx_max(0, fx_min(front, grid(blob.x, ball.x - unit(20))));
+    const fx_t reachX = kBlobbyLowerRadius + kBallRadius;
+    const fx_t gravity = kGravitation - kBlobbyJumpBuffer;
+    const fx_t first = fx_max(grid(blob.x, lo - reachX), grid(blob.x, 0));
+    const fx_t last = fx_min(hi + reachX, front);
+    // At most 48 spots, spread over the reachable stretch.
+    const int spots = int((last - first) / kBlobbySpeed) + 1;
+    const fx_t stride = kBlobbySpeed * ((spots + 47) / 48);
+    int best = 0;
+    for (fx_t x = first; x <= last && best < 4; x += stride) {
+        if (x < 0) continue;
+        fx_t bx = blob.x, by = blob.y, bvy = mPerceived.blobVel[0].y;
+        for (int t = 1; t <= n; ++t) {
+            // Physics::handleBlob with the jump button held.
+            if (by >= kGroundPlaneHeight) bvy = kBlobbyJumpAcceleration;
+            if (bx < x - kBlobbySpeed/2) bx += kBlobbySpeed;
+            else if (bx > x + kBlobbySpeed/2) bx -= kBlobbySpeed;
+            by += (gravity >> 1) + bvy;
+            bvy += gravity;
+            if (by > kGroundPlaneHeight) {
+                by = kGroundPlaneHeight;
+                bvy = 0;
+            }
+            const Vec2 at = gPath[t];
+            if (fx_abs(at.x - bx) >= reachX) continue;
+            Vec2 centre{bx, by + kBlobbyLowerSphere};
+            if (!Physics::circleCircleCollision(at, kBallRadius, centre, kBlobbyLowerRadius)) {
+                centre.y = by - kBlobbyUpperSphere;
+                if (!Physics::circleCircleCollision(at, kBallRadius, centre, kBlobbyUpperRadius))
+                    continue;
+            }
+            // A ball struck downwards is as good as lost.
+            int score = 0;
+            if (at.y < centre.y) {
+                // The rising blobby can catch the ball again in the next
+                // ticks; the last of these contacts decides the flight.
+                Vec2 struck = at, speed;
+                strike(struck, speed, at - centre);
+                for (int more = 0; more < 8; ++more) {
+                    if (by >= kGroundPlaneHeight) bvy = kBlobbyJumpAcceleration;
+                    if (bx < x - kBlobbySpeed/2) bx += kBlobbySpeed;
+                    else if (bx > x + kBlobbySpeed/2) bx -= kBlobbySpeed;
+                    by += (gravity >> 1) + bvy;
+                    bvy += gravity;
+                    if (by > kGroundPlaneHeight) {
+                        by = kGroundPlaneHeight;
+                        bvy = 0;
+                    }
+                    Physics::stepBallOnly(struck, speed);
+                    centre = {bx, by + kBlobbyLowerSphere};
+                    if (!Physics::circleCircleCollision(struck, kBallRadius, centre,
+                                                        kBlobbyLowerRadius)) {
+                        centre.y = by - kBlobbyUpperSphere;
+                        if (!Physics::circleCircleCollision(struck, kBallRadius, centre,
+                                                            kBlobbyUpperRadius))
+                            continue;
+                    }
+                    strike(struck, speed, struck - centre);
+                }
+                score = speed.y < 0 ? flight(shot, struck, speed) : 0;
+            }
+            if (score > best) {
+                best = h.score = score;
+                h.target = x;
+                h.remaining = t;
+            }
+            break;
+        }
     }
 }
 
@@ -250,12 +413,25 @@ void CpuBot::hypGame(int touches) noexcept {
         return;
     }
     h.block = 0;
+    if (mForcedJump) {
+        // The search counted on the blobby staying on its line through the
+        // contact: a step towards the ball now would strike it a second time.
+        if (touches > h.touches) h.hold = 8;
+        h.touches = touches;
+        if (h.hold > 0) {
+            --h.hold;
+            h.remaining = 0;
+            moveTo(h.target);
+            return;
+        }
+    }
     // A bounce, a new perception error or a missed decision invalidates a
     // cached shot. Do not spend the shot-search budget on every frame.
     if (h.remaining <= 0 || h.touches != touches || reboundComesIntoView() ||
         v.x != h.velocity.x ||
         v.y != h.velocity.y || ball.x != h.expected.x || ball.y != h.expected.y) {
-        hypPlan(touches);
+        if (mForcedJump) jackPlan(touches);
+        else hypPlan(touches);
     }
     h.touches = touches;
     moveTo(h.target);

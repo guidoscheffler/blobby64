@@ -51,8 +51,15 @@ constexpr fx_t kMoveToBand = kBlobbySpeed >> 1;
 constexpr int kPredictMaxSteps = 75 * 5;
 } // namespace
 
-void CpuBot::init(Side side, PlayerConfig config, std::uint32_t seed, int rate) noexcept {
+void CpuBot::init(Side side, PlayerConfig config, std::uint32_t seed, int rate,
+                  Ruleset rules) noexcept {
     mSide = side;
+    mRules = rules;
+    mBudget = rules == Ruleset::kOneHitWonder || rules == Ruleset::kTennis ? 1 :
+              rules == Ruleset::kTheDouble ? 2 : kMaxTouches;
+    mForcedJump = rules == Ruleset::kJumpingJack;
+    mGroundOnly = rules == Ruleset::kStickyMode;
+    mPlanner = mBudget < kMaxTouches || mForcedJump || mGroundOnly;
     mStyle = config.style;
     mTier = kCpuTiers[int(config.level)];
     mRng.seed(seed ? seed : 0x1234abu);
@@ -66,7 +73,7 @@ void CpuBot::init(Side side, PlayerConfig config, std::uint32_t seed, int rate) 
 
 void CpuBot::resetRound() noexcept {
     mHyp = {};
-    if (mStyle != CpuStyle::kDefense) mHyp.serve = mRng.range(10);
+    if (mStyle != CpuStyle::kDefense || mPlanner) mHyp.serve = mRng.range(10);
     mModeLock = false;
     mTimeto = 0;
     mTarget = 0;
@@ -80,6 +87,7 @@ void CpuBot::resetRound() noexcept {
     mMisjudge = 0;
     mCalm = 0;
     mSetup = false;
+    mBounced = false;
     mRoundStepCounter = 0;
     mOldOppTouches = 0;
     mOldOwnTouches = 0;
@@ -234,7 +242,28 @@ void CpuBot::receiveOnGround() noexcept {
     // receiver cannot tell where: it waits for the rebound instead.
     const bool mine = pos.x < kFieldMiddle && pos.x > kBallRadius &&
                       pos.y >= fx_from_int(mTier.groundHeight);
-    moveTo(mine ? pos.x : fx_from_int(mTier.home));
+    // With a single touch the ball has to cross at once: stand behind it.
+    const fx_t behind = mBudget == 1 ? fx_from_int(26) : 0;
+    // ... and wait that much deeper as well.
+    moveTo(mine ? pos.x - behind : fx_from_int(mTier.home) - behind);
+}
+
+void CpuBot::handsOff() noexcept {
+    // The rule allows no further touch: step out of the ball's way.
+    Vec2 pos = mPerceived.ballPos, vel = mPerceived.ballVel;
+    for (int step = 0; step < kPredictMaxSteps && (pos.y < kLowImpactY || vel.y < 0); ++step) {
+        stepBelief(pos, vel, step);
+    }
+    if (pos.x >= kFieldMiddle + kBallRadius) {
+        moveTo(fx_from_int(200));
+        return;
+    }
+    const fx_t room = fx_from_int(90);
+    bool back = mPerceived.blobPos[kSideLeft].x < pos.x;
+    if (back && pos.x < room) back = false;
+    if (!back && pos.x > kFieldMiddle - kNetRadius - kBlobbyLowerRadius - room) back = true;
+    if (back) mWantLeft = true;
+    else mWantRight = true;
 }
 
 bool CpuBot::readableSetup() noexcept {
@@ -336,7 +365,7 @@ int CpuBot::fatigue() const noexcept {
     // getCurrentDifficulty). Here every read slows by one tick per two
     // seconds once the rally outlasts the tier's stamina, which also ends
     // any rally between two CPUs.
-    const int late = mRoundStepCounter / kSimStepsPerSecond - mTier.fatigueAfter;
+    const int late = mRoundStepCounter / kSimStepsPerSecond - mTier.fatigueAfter - mStamina;
     return late <= 0 ? 0 : late / 2 > 75 ? 75 : late / 2;
 }
 
@@ -427,6 +456,9 @@ Input CpuBot::update(Side side, const PhysState& worldIn, int ownTouches, int op
     if (oppTouched) rollSlips(world);
     if (ownTouched || !gameRunning) mMisjudge = 0;
     updateBelief(world, gameRunning, oppTouched, ownTouched);
+    // Tennis allows one bounce per side; the bot sees it like a player does.
+    if (!gameRunning || !ballValid || oppTouched || ownTouched) mBounced = false;
+    else if (world.ballPos.y == kBallGroundRestY && world.ballPos.x < kFieldMiddle) mBounced = true;
     mPerceived.ballPos = mBeliefPos;
     mPerceived.ballPos.x += mMisjudge;
     mPerceived.ballVel = mBeliefVel;
@@ -452,22 +484,27 @@ Input CpuBot::update(Side side, const PhysState& worldIn, int ownTouches, int op
     // itself applies for NO_PLAYER (bot_api.lua __OnStep), evaluated in the
     // bot's own (mirrored) space — i.e. the bot suppresses its serve input
     // exactly when its decision branch runs onServe().
+    // In Jumping Jack the blobby jumps the moment the ball is reset, so the
+    // bot walks to its serve or receiving spot while the dead ball settles.
+    const bool rally = gameRunning && (ballValid || !mForcedJump);
     bool serving = false;
-    if (!gameRunning) {
+    if (!rally) {
         serving = servingPlayer == kSideNone ? mPerceived.ballPos.x < kFieldMiddle
                                              : perceivedServing == kSideLeft;
     }
 
     const bool groundReception = mTier.groundHorizon > 0;
-    const bool hyp = mStyle != CpuStyle::kDefense;
-    if (groundReception && gameRunning && ownTouches == 0 && !readableSetup()) {
+    const bool hyp = mStyle != CpuStyle::kDefense || mPlanner;
+    if (rally && mBudget < kMaxTouches && ownTouches >= mBudget) {
+        handsOff();
+    } else if (groundReception && rally && ownTouches == 0 && !readableSetup()) {
         receiveOnGround();
-    } else if (groundReception && !gameRunning && !serving) {
-        moveTo(fx_from_int(mTier.home));
+    } else if (groundReception && !rally && !serving) {
+        moveTo(fx_from_int(mTier.home - (mBudget == 1 ? 26 : 0)));
     } else if (hyp) {
-        if (gameRunning) hypGame(ownTouches);
+        if (rally) hypGame(ownTouches);
         else hypServe(serving, ballValid);
-    } else if (gameRunning) {
+    } else if (rally) {
         onGame(ownTouches);
     } else if (serving) {
         onServe(ballValid);
@@ -484,6 +521,11 @@ Input CpuBot::update(Side side, const PhysState& worldIn, int ownTouches, int op
     // suppressed - the script state still updates (as upstream).
     if (waiting && serving) return {};
 
+    // Rule play is more regular than the styles' own: without a difference in
+    // stamina two equal bots tire on the same ball and trade points for ever.
+    // Classic needs it too, where only a second fault in a row scores.
+    if (!gameRunning && mRoundStepCounter && (mPlanner || mRules == Ruleset::kClassic))
+        mStamina = int(mRng.range(12)) - 6;
     mRoundStepCounter = gameRunning ? mRoundStepCounter + 1 : 0;
 
     Input out{mWantLeft, mWantRight, mWantJump};

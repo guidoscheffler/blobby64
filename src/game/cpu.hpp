@@ -58,10 +58,18 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 // Styles: Defense is reduced.lua, Attack is hyp014.lua (hyp014.cpp), and
 // Placement drives hyp014's contact search with short, deep and banked
 // targets.
+//
+// Rules (Blobby 64): the upstream bots do not know the rule set. Here the bot
+// is told the rule and, in the rules that constrain touches or jumps (One Hit
+// Wonder, Tennis, The Double, Jumping Jack, Sticky Mode), every style plays
+// through the contact search with shots chosen for the touches the rule
+// allows; the style still picks where the ball should go. All other rules
+// play exactly as described above.
 
 #pragma once
 
 #include "constants.hpp"
+#include "logic.hpp"
 #include "physics.hpp"
 #include "types.hpp"
 
@@ -123,7 +131,8 @@ constexpr CpuTier kCpuTiers[kCpuLevelCount] = {
 
 class CpuBot {
 public:
-    void init(Side side, PlayerConfig config, std::uint32_t seed, int rate) noexcept;
+    void init(Side side, PlayerConfig config, std::uint32_t seed, int rate,
+              Ruleset rules = Ruleset::kDefault) noexcept;
     void init(Side side, CpuStyle style, CpuLevel level, std::uint32_t seed) noexcept {
         init(side, {true, style, level}, seed, kSimStepsPerSecond);
     }
@@ -145,10 +154,12 @@ public:
         bool wantRight = false;
         bool wantJump = false;
         int serveWaitSteps = 0;
+        int planScore = 0; // quality of the planned contact, 0 without one
+        int planTicks = 0; // ticks until that contact
     };
     DebugState debugState() const noexcept {
         return {mLateRead, mBeliefPos, mBeliefVel, mTarget, mWantLeft, mWantRight, mWantJump,
-                mServeWaitSteps};
+                mServeWaitSteps, mHyp.score, mHyp.remaining};
     }
 
     // Call when the match resets so per-round bot state is clean.
@@ -192,9 +203,19 @@ private:
     Side mSide = kSideLeft;
     CpuStyle mStyle = CpuStyle::kDefense;
     CpuTier mTier = kCpuTiers[int(CpuLevel::kMedium)];
+    // What the rule set asks of the bot.
+    Ruleset mRules = Ruleset::kDefault;
+    int mBudget = kMaxTouches; // touches a side may take before the ball must cross
+    bool mForcedJump = false;  // Jumping Jack: the bot can only steer
+    bool mGroundOnly = false;  // Sticky Mode: no jumps during the rally
+    bool mPlanner = false;     // every style plays through the contact search
+    bool mBounced = false;     // Tennis: the ball already bounced on the bot's side
+    int mStamina = 0;          // rally seconds this bot tires later (or sooner)
     void hypServe(bool serving, bool ready) noexcept;
     void hypGame(int touches) noexcept;
     void hypPlan(int touches) noexcept;
+    void jackPlan(int touches) noexcept;
+    void handsOff() noexcept;
     struct HypState {
         int choice = 654;
         int serve = 0;
@@ -202,6 +223,8 @@ private:
         int block = 0;
         int jumpIn = -1;
         int remaining = 0;
+        int score = 0;
+        int hold = 0;
         fx_t target = fx_from_int(200);
         Vec2 expected, velocity;
     } mHyp;

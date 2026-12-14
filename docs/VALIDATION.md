@@ -10,6 +10,11 @@
   rebound reading, seat symmetry, tier ordering and termination in seeded
   matches, and EEPROM record validation. `./dev shot-lab` and
   `./dev cpu-lab` print the full tables behind those thresholds.
+- `./dev test` plays CPU mirror matches in One Hit Wonder, Tennis, The
+  Double, Jumping Jack and Sticky Mode: every tier finishes a match, Hard
+  keeps a minimum number of balls over the net per rally in every style and
+  loses at most 30% of its one-touch rallies to a second touch.
+  `./dev rules-lab` prints the table for all ten rules.
 - Run `./dev check` for those tests plus the ROM scripts. The polish script
   uses the analog stick, changes the mixer, cold-boots, pauses during READY,
   visits both pause submenus, confirms restart and checks GO pixels with

@@ -72,9 +72,11 @@ void Match::step(const Input& leftInput, const Input& rightInput, Side waitingSe
     }
     ++mStepCount;
 
-    // Keep the waiting CPU neutral, including in rules that force a jump.
-    const Input left = waitingServer == kSideLeft ? Input{} : transformInput(kSideLeft, leftInput);
-    const Input right = waitingServer == kSideRight ? Input{} : transformInput(kSideRight, rightInput);
+    // Keep the waiting CPU's own input neutral. Jumping Jack still makes it
+    // jump: a blobby standing still looks wrong in that rule.
+    const Input left = transformInput(kSideLeft, waitingServer == kSideLeft ? Input{} : leftInput);
+    const Input right =
+        transformInput(kSideRight, waitingServer == kSideRight ? Input{} : rightInput);
     mLogic.clearFeedback();
     mPhysics.step(left, right, mLogic.isBallValid(), mLogic.isGameRunning());
     mLogic.step();

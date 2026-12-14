@@ -19,6 +19,7 @@ Usage: ./dev COMMAND
   shot-lab [FILE]   Replay SHOT lines against every CPU tier, style and seat
                     (default: tests/data/recorded_shots.txt)
   cpu-lab           Seeded CPU matches: tier ordering, termination, shot mix
+  rules-lab [RULE]  CPU mirror matches per rule set: rally length and faults
   test              Native C++ unit tests (inside builder)
   sanitize          Native ASan/UBSan tests and extended CPU matches
   stress            Instrumented ROM, stack and heap checks in ares-test
@@ -79,6 +80,9 @@ case "${1:-help}" in
   cpu-lab)
     run builder make -s -f Makefile.n64 build/lab/cpu_lab
     run builder build/lab/cpu_lab ;;
+  rules-lab)
+    run builder make -s -f Makefile.n64 build/lab/rules_lab
+    run builder build/lab/rules_lab "${@:2}" ;;
   test-recording)
     "$0" build-recording
     mkdir -p build/test-results

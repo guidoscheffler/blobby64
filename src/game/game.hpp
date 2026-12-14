@@ -73,8 +73,10 @@ public:
         mMatch.reset(mOptions.rules, mOptions.scoreToWin);
         mHumanInput[kSideLeft] = Input{};
         mHumanInput[kSideRight] = Input{};
-        mCpuLeft.init(kSideLeft, mOptions.players[0], mSeed ^ 0x4c4fa9u, mOptions.rate);
-        mCpuRight.init(kSideRight, mOptions.players[1], mSeed ^ 0xd7a4u, mOptions.rate);
+        mCpuLeft.init(kSideLeft, mOptions.players[0], mSeed ^ 0x4c4fa9u, mOptions.rate,
+                      mOptions.rules);
+        mCpuRight.init(kSideRight, mOptions.players[1], mSeed ^ 0xd7a4u, mOptions.rate,
+                       mOptions.rules);
         mBlood.reset();
         mBlood.seed(mSeed ^ 0x8100deu);
         mOutCount = 0;
@@ -155,6 +157,11 @@ public:
     void pause() noexcept { mPaused = true; }
     void unpause() noexcept { mPaused = false; }
     bool isPaused() const noexcept { return mPaused; }
+
+    // Tests and measurement tools only.
+    CpuBot::DebugState cpuDebug(Side side) const noexcept {
+        return (side == kSideLeft ? mCpuLeft : mCpuRight).debugState();
+    }
 
     Match& match() noexcept { return mMatch; }
     const Match& match() const noexcept { return mMatch; }
