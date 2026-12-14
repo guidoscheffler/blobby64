@@ -78,7 +78,8 @@ options.save("build/test-results/options.png");
 for (const baseline of [93, 137, 156, 175, 194]) checkRightText(options, baseline, 290);
 press("B");
 
-// Start -> 1 Player.
+// Start -> 1 Player. Leaving options keeps the OPTIONS row selected.
+press("Up");
 press("A"); // START on title
 if (!ares.waitLog("STATE MODE SELECT", 5)) throw new Error("mode select missing: " + ares.log());
 ares.wait(0.3);

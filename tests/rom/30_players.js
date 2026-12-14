@@ -28,7 +28,8 @@ press("Down", "A", "Down", "Down", "Right", "Right", "R", "Up", "Up", "Right", "
 // CPU's Offensive style and Very Easy tier too.
 // Down skips the human left side's hidden rows. Configure the right CPU
 // before switching it to human, then navigate back to the left side.
-press("A", "Down", "Down", "Down", "Left", "Down", "Left");
+// Leaving options keeps the OPTIONS row selected; Up returns to PLAY.
+press("Up", "A", "Down", "Down", "Down", "Left", "Down", "Left");
 ares.wait(0.12);
 ares.screenshot().save("build/test-results/easy.png");
 press("Left", "Up", "Up", "Right");

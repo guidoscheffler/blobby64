@@ -55,6 +55,7 @@ if (record(0.25) > 1) throw new Error("Mute left audio playing");
 press(4, "Left");
 press(2, "B");
 ares.clearLog();
+press(4, "Up"); // Leaving options keeps the OPTIONS row selected.
 press(4, "A");
 expect("STATE MODE SELECT");
 press(3, "Start");

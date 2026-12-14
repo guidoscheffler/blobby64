@@ -25,7 +25,8 @@ expect("BLOBBY64 READY");
 ares.wait(0.25);
 // Configure Blitz at 120 Hz, then pick Easy on the right.
 press("Down", "A", "Down", "Right", "Right", "Up", "Down", "Down", "Right", "Right", "B");
-press("A", "Up", "Left", "Start");
+// Leaving options keeps the OPTIONS row selected; Up returns to PLAY.
+press("Up", "A", "Up", "Left", "Start");
 expect("MODE 1P left=0/2/3 right=1/2/1");
 expect("RULES BLITZ target=2 base=15");
 expect("B64REC BEGIN 2");

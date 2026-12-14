@@ -44,14 +44,15 @@ boot("SETTINGS DEFAULTS");
 options();
 press("Right"); // 20
 press("Down");
-// Cycle all ten rules and check both lines of the inline rules hint.
+// Cycle all ten rules and check the inline rules hint. Jumping Jack (4)
+// has a one-line description with a blank second line.
 for (let rule = 0; rule < 10; ++rule) {
   ares.waitFrames(5);
   const shot = ares.screenshot();
   shot.save("build/test-results/rule-" + rule + ".png");
   const pixels = new Uint8Array(shot.data);
   const scale = shot.width / 320;
-  for (const baseline of [128, 140]) {
+  for (const baseline of rule === 4 ? [128] : [128, 140]) {
     let white = 0;
     for (let y = baseline - 9; y <= baseline; ++y) {
       for (let x = 20 * scale; x < 300 * scale; ++x) {
@@ -76,6 +77,7 @@ reboot(20);
 options();
 press("B");
 if (ares.log().includes("SETTINGS SAVED")) throw new Error("Unchanged rule rewritten");
+press("Up"); // Leaving options keeps the OPTIONS row selected.
 start("FIREWALL target=200 base=20");
 expect("STATE SERVE P1");
 // Steer toward the net on takeoff to deflect the ball into the left wall.

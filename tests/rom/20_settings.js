@@ -85,8 +85,7 @@ if (g < r+40 || g < b+40) throw new Error("Missing green title preset");
 const eyeCenters = [49, 270];
 if (eyeCenters.some(center => titleEyeWhites(shot, center) < 8))
   throw new Error("Eyes missing on the default title blobs");
-press("Down");
-press("A");
+press("A"); // Leaving options keeps the OPTIONS row selected.
 press("R");
 press("Down");
 press("Right"); // Eyes off.
@@ -117,6 +116,13 @@ const animated = ares.screenshot();
 animated.save("build/test-results/title-oscillate.png");
 if (!titleColor(animated).some((v, i) => Math.abs(v-initial[i]) > 30))
   throw new Error("Title colors did not oscillate");
+// Leaving options keeps the OPTIONS row selected: A reopens it.
+ares.clearLog();
+press("A");
+expect("STATE OPTIONS");
+press("B");
+expect("STATE TITLE");
+press("Up");
 press("A");
 expect("STATE MODE SELECT");
 press("A");

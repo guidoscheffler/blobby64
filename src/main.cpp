@@ -305,7 +305,7 @@ void printRightAligned(int rightEdge, int y, const char* fmt, ...) {
 struct RuleInfo {
     const char* name;
     const char* firstLine;
-    const char* secondLine;
+    const char* secondLine; // " " keeps the row height for a one-line description
 };
 
 constexpr RuleInfo rules[] = {
@@ -313,12 +313,12 @@ constexpr RuleInfo rules[] = {
     {"CLASSIC", "YOU SCORE ONLY WHEN YOUR OPPONENT", "FAULTS TWICE IN A ROW."},
     {"BLITZ", "PLAY TO TWO POINTS.", "WIN BY AT LEAST TWO."},
     {"ONE HIT WONDER", "RETURN THE BALL IN ONE TOUCH.", "A SECOND TOUCH COSTS A POINT."},
-    {"JUMPING JACK", "BOTH PLAYERS JUMP AUTOMATICALLY.", "STEER LEFT AND RIGHT."},
-    {"STICKY MODE", "JUMP TO SERVE.", "NO JUMPING DURING THE RALLY."},
-    {"BACK DEFENCE", "NEAR THE NET BEFORE YOUR FIRST HIT,", "NO JUMPS OR FORWARD MOVES IN AIR."},
+    {"JUMPING JACK", "BOTH PLAYERS JUMP CONTINUOUSLY.", " "},
+    {"STICKY MODE", "JUMP ONLY TO SERVE,", "NO JUMPING OTHERWISE."},
+    {"BACK DEFENCE", "DEFEND FROM THE BACK: NEAR THE NET,", "NO JUMPING BEFORE YOUR FIRST TOUCH."},
     {"FIREWALL", "HIT THEIR WALL FOR ONE POINT.", "FAULTS COST 10. TARGET IS 10X."},
     {"TENNIS", "LET IT BOUNCE ONCE OR VOLLEY.", "RETURN IT IN ONE TOUCH."},
-    {"THE DOUBLE", "TAKE TWO TOUCHES UNLESS YOUR FIRST", "SHOT LANDS ON THEIR SIDE."},
+    {"THE DOUBLE", "HIT THE BALL EXACTLY TWICE PER TURN.", "ONE OR THREE TOUCHES IS A FAULT."},
 };
 static_assert(sizeof(rules) / sizeof(*rules) == int(Ruleset::kCount));
 
@@ -667,6 +667,7 @@ void handleOptions(App& app, InputSystem& input) {
             input.clearEdges();
         } else {
             goToTitle(app, input);
+            app.titleItem = 1; // return to the OPTIONS row, like CREDITS does
         }
         return;
     }

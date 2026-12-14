@@ -28,7 +28,8 @@ capture("one-hit-wonder");
 press("Left", "Up");
 capture("blitz");
 press("Right", "Left", "Right"); // Locked: preserve the default target.
-press("Down", "Down", "Right", "Right", "B", "A", "A");
+// Leaving options keeps the OPTIONS row selected; Up returns to PLAY.
+press("Down", "Down", "Right", "Right", "B", "Up", "A", "A");
 expect("RULES BLITZ target=2 base=15");
 expect("STATE SERVE P1 rate=120");
 pad.hold("A");
@@ -52,7 +53,7 @@ ares.clearLog();
 press("A");
 expect("RULES BLITZ target=2 base=15");
 expect("STATE SERVE P1");
-press("Start", "Up", "A", "A", "Down", "A", "Down", "Left", "Left", "B", "A", "A");
+press("Start", "Up", "A", "A", "Down", "A", "Down", "Left", "Left", "B", "Up", "A", "A");
 expect("RULES DEFAULT target=15 base=15");
 ares.closeRom();
 console.log("PASS Blitz results, rematch and preserved base");
