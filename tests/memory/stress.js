@@ -21,7 +21,7 @@ expect("BLOBBY64 READY");
 expect("MEM BEGIN");
 ares.waitFrames(10);
 press("A","Start");
-expect("MODE 0P left=1/1/4 right=1/1/4");
+expect("MODE 0P left=1/1/5 right=1/1/5");
 expect("STATE SERVE P1 rate=120 fps=1");
 expect("STATE RALLY");
 expect("MEM frame=600 ",18);

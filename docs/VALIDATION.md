@@ -5,7 +5,7 @@
 - Run `./dev test` for the upstream physics comparison, fixed-step timing
   at 50 and 60 Hz, rules, deterministic CPU play and a 120,000-tick Godlike
   exhibition at rate 120. Long rallies are legal.
-- `./dev test` also replays 179 recorded human shots against all five CPU
+- `./dev test` also replays 179 recorded human shots against all six CPU
   tiers, three styles and both seats, checks each tier's late reads and
   rebound reading, seat symmetry, tier ordering and termination in seeded
   matches, and EEPROM record validation. `./dev shot-lab` and

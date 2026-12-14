@@ -56,6 +56,10 @@ void CpuBot::init(Side side, PlayerConfig config, std::uint32_t seed, int rate) 
     mStyle = config.style;
     mTier = kCpuTiers[int(config.level)];
     mRng.seed(seed ? seed : 0x1234abu);
+    // Match seeds are consecutive numbers; spread them and run the generator
+    // in so that neighbouring matches do not slip on the same balls.
+    mSlipRng.seed((seed ^ 0x51f15eedu) * 2654435761u);
+    for (int i = 0; i < 8; ++i) mSlipRng.next();
     mServeWaitSteps = (rate * 3 + 1) / 2; // 1500 ms at the chosen speed
     resetRound();
 }
@@ -72,10 +76,13 @@ void CpuBot::resetRound() noexcept {
     mServRand = 0;
     mBeliefPos = mBeliefVel = {};
     mLateRead = 0;
+    mLapse = 0;
+    mMisjudge = 0;
     mCalm = 0;
     mSetup = false;
     mRoundStepCounter = 0;
     mOldOppTouches = 0;
+    mOldOwnTouches = 0;
     mWantLeft = false;
     mWantRight = false;
     mWantJump = false;
@@ -343,7 +350,28 @@ bool CpuBot::reboundComesIntoView() const noexcept {
     return hit & mTier.lateRead;
 }
 
-void CpuBot::updateBelief(const PhysState& world, bool gameRunning, bool oppTouched) noexcept {
+void CpuBot::rollSlips(const PhysState& world) noexcept {
+    // A flat or falling ball leaves little time and is misread more often
+    // than a lob. Tiers without slips draw nothing from the generator.
+    mLapse = 0;
+    mMisjudge = 0;
+    const fx_t rise = -world.ballVel.y;
+    const auto slips = [&](int chance) {
+        if (chance <= 0) return false;
+        if (rise < fx_from_int(4)) chance *= 2;
+        else if (rise > fx_from_int(9)) chance /= 2;
+        return int(mSlipRng.range(1000)) < chance;
+    };
+    if (slips(mTier.lapseChance)) mLapse = 1 + int(mSlipRng.range(mTier.lapseTicks));
+    if (slips(mTier.misjudgeChance)) {
+        const fx_t most = fx_from_int(mTier.misjudge);
+        const fx_t error = most / 2 + fx_t(mSlipRng.range(most / 2 + 1));
+        mMisjudge = mSlipRng.range(2) ? error : -error;
+    }
+}
+
+void CpuBot::updateBelief(const PhysState& world, bool gameRunning, bool oppTouched,
+                          bool ownTouched) noexcept {
     const auto read = [&] {
         mBeliefPos = world.ballPos;
         mBeliefVel = world.ballVel;
@@ -359,7 +387,7 @@ void CpuBot::updateBelief(const PhysState& world, bool gameRunning, bool oppTouc
     if (mLateRead > 0) {
         // Still following the old flight. A fresh opponent touch inside the
         // window cannot be read sooner than any other.
-        const int reaction = mTier.reaction + fatigue();
+        const int reaction = mTier.reaction + mLapse + fatigue();
         if (oppTouched && mLateRead < reaction) mLateRead = reaction;
         if (--mLateRead == 0) read();
         return;
@@ -372,7 +400,8 @@ void CpuBot::updateBelief(const PhysState& world, bool gameRunning, bool oppTouc
     // The ball left the flight the bot expected.
     mCalm = 0;
     mSetup = false;
-    mLateRead = (oppTouched ? mTier.reaction : mTier.reread) + fatigue();
+    mLateRead = (oppTouched ? mTier.reaction + mLapse : ownTouched ? mTier.reread : mTier.rebound) +
+                fatigue();
     if (mLateRead == 0) read();
 }
 
@@ -393,8 +422,13 @@ Input CpuBot::update(Side side, const PhysState& worldIn, int ownTouches, int op
     // ---- Difficulty: act on the believed ball, not the real one ----
     const bool oppTouched = oppTouches != mOldOppTouches && oppTouches != 0;
     mOldOppTouches = oppTouches;
-    updateBelief(world, gameRunning, oppTouched);
+    const bool ownTouched = ownTouches != mOldOwnTouches && ownTouches != 0;
+    mOldOwnTouches = ownTouches;
+    if (oppTouched) rollSlips(world);
+    if (ownTouched || !gameRunning) mMisjudge = 0;
+    updateBelief(world, gameRunning, oppTouched, ownTouched);
     mPerceived.ballPos = mBeliefPos;
+    mPerceived.ballPos.x += mMisjudge;
     mPerceived.ballVel = mBeliefVel;
 
     // ---- Bot decision (bot_api __OnStep) ----

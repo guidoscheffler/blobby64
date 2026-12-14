@@ -58,8 +58,10 @@ namespace {
     } while (0)
 
 constexpr int kStepCap = 900000; // Godlike rallies last minutes before fatigue ends them.
-constexpr const char* kLevels[] = {"very easy", "easy", "medium", "hard", "godlike"};
+constexpr const char* kLevels[] = {"very easy", "easy", "medium", "hard", "very hard",
+                                   "godlike"};
 constexpr const char* kStyles[] = {"defense", "attack", "placement"};
+constexpr int kSeeds = 4; // plays per isolated shot, for the tiers that slip at random
 
 PlayerConfig cpu(int style, int level) { return {true, CpuStyle(style), CpuLevel(level)}; }
 
@@ -186,10 +188,12 @@ int testSeatSymmetry() {
 
 int testLateReaction() {
     // After an opponent touch the bot keeps following the old flight for
-    // the tier's reaction time, then reads the real ball.
+    // the tier's reaction time, then reads the real ball. A lapse can add up
+    // to the tier's `lapseTicks` to that one read.
     for (int level = 0; level < kCpuLevelCount; ++level) {
         for (Side side : {kSideLeft, kSideRight}) {
-            const int reaction = kCpuTiers[level].reaction;
+            int reaction = kCpuTiers[level].reaction;
+            const int slowest = reaction + (kCpuTiers[level].lapseChance ? kCpuTiers[level].lapseTicks : 0);
             CpuBot bot;
             bot.init(side, CpuStyle::kDefense, CpuLevel(level), 5u);
             const Side other = otherSide(side);
@@ -204,6 +208,10 @@ int testLateReaction() {
                 Physics::stepBallOnly(old, oldVel);
                 bot.update(side, world, 0, 1, other, true, true);
                 const auto state = bot.debugState();
+                if (tick == 0) {
+                    CHECK(state.lateRead >= reaction && state.lateRead <= slowest);
+                    reaction = state.lateRead;
+                }
                 PhysState seen = world;
                 if (side == kSideRight) seen.swapSides();
                 const bool reads = state.beliefPos.y == seen.ballPos.y &&
@@ -223,7 +231,7 @@ int testLateReaction() {
 int testReboundReading() {
     // A flat ball into the bot's back wall, and a ball dropping onto the net
     // cap. Each tier either follows the rebound without a break or flies on
-    // through it and reads the real ball `reread` ticks later.
+    // through it and reads the real ball `rebound` ticks later.
     struct Case { Vec2 pos, vel; int hit; };
     const Case cases[] = {
         {{fx_from_int(680), fx_from_int(200)}, {fx_from_int(11), fx_from_int(-2)},
@@ -255,7 +263,7 @@ int testReboundReading() {
             // In the bot's mirrored view its back wall is the left one.
             const int seen = c.hit == Physics::kHitRightWall ? Physics::kHitLeftWall : c.hit;
             const bool anticipates = !(tier.unread & seen);
-            if (readAgain - bounce != (anticipates ? 0 : tier.reread)) {
+            if (readAgain - bounce != (anticipates ? 0 : tier.rebound)) {
                 std::printf("FAIL %s read rebound %d after %d ticks\n", kLevels[level], c.hit,
                             readAgain - bounce);
                 return __LINE__;
@@ -263,24 +271,31 @@ int testReboundReading() {
         }
     }
     // The documented ladder: walls from Medium, the net side from Hard, the
-    // cap only at Godlike; each tier reacts at least as fast as the one below.
+    // cap from Very Hard; each tier reacts faster than the one below.
     CHECK(kCpuTiers[1].unread & Physics::kHitWalls);
     CHECK(!(kCpuTiers[2].unread & Physics::kHitWalls) && (kCpuTiers[2].unread & Physics::kHitNetSide));
-    CHECK(kCpuTiers[3].unread == Physics::kHitNetCap && kCpuTiers[4].unread == 0);
+    CHECK(kCpuTiers[3].unread == Physics::kHitNetCap && kCpuTiers[4].unread == 0 &&
+          kCpuTiers[5].unread == 0);
+    // Slips: rarer at Very Hard than at Hard, none at Godlike.
+    CHECK(kCpuTiers[4].lapseChance > 0 && kCpuTiers[4].lapseChance < kCpuTiers[3].lapseChance);
+    CHECK(kCpuTiers[4].misjudgeChance > 0 &&
+          kCpuTiers[4].misjudgeChance < kCpuTiers[3].misjudgeChance);
+    CHECK(kCpuTiers[5].lapseChance == 0 && kCpuTiers[5].misjudgeChance == 0);
     for (int level = 1; level < kCpuLevelCount; ++level) {
         CHECK(kCpuTiers[level].reaction < kCpuTiers[level - 1].reaction);
         CHECK(kCpuTiers[level].reread < kCpuTiers[level - 1].reread);
+        CHECK(kCpuTiers[level].rebound < kCpuTiers[level - 1].rebound);
         CHECK(kCpuTiers[level].fatigueAfter > kCpuTiers[level - 1].fatigueAfter);
     }
     return 0;
 }
 
 // Whether the right-hand CPU leaves the ground before its first touch.
-bool jumpsForFirstBall(const shots::Shot& shot, PlayerConfig config) {
+bool jumpsForFirstBall(const shots::Shot& shot, PlayerConfig config, std::uint32_t seed = 7919u) {
     GameOptions options;
     options.players[kSideRight] = config;
     Game game;
-    game.configure(options, 7919u);
+    game.configure(options, seed);
     game.startMatch(false);
     game.match().setState(shot.state);
     for (int step = 0; step < 400 && !game.match().getBallDown(); ++step) {
@@ -307,10 +322,15 @@ int testCommitment() {
         CHECK(jumpsForFirstBall(lob, cpu(style, 1)));
         CHECK(!jumpsForFirstBall(drive, cpu(style, 1)));
     }
-    // From Medium up the Defense style meets both in the air.
+    // From Medium up the Defense style meets both in the air, unless it
+    // misjudges the ball (Medium and Hard do now and then).
     for (int level = 2; level < kCpuLevelCount; ++level) {
-        CHECK(jumpsForFirstBall(lob, cpu(0, level)));
-        CHECK(jumpsForFirstBall(drive, cpu(0, level)));
+        int jumps = 0;
+        for (std::uint32_t seed = 1; seed <= 8; ++seed) {
+            jumps += jumpsForFirstBall(lob, cpu(0, level), seed * 7919u);
+            jumps += jumpsForFirstBall(drive, cpu(0, level), seed * 7919u);
+        }
+        CHECK(jumps >= (level == 5 ? 16 : 12));
     }
     return 0;
 }
@@ -337,46 +357,63 @@ int testRecordedShots() {
         int direct[kCpuLevelCount] = {}, wall[kCpuLevelCount] = {};
         for (int level = 0; level < kCpuLevelCount; ++level) {
             for (int seat = 0; seat < 2; ++seat) {
-                for (int i = 0; i < count; ++i) {
-                    const shots::Outcome out =
-                        shots::play(recorded[i], cpu(style, level), Side(seat), 7919u);
+                // The tiers below Godlike slip at random, so each shot is
+                // played several times, every play with a seed of its own.
+                for (int i = 0; i < count * kSeeds; ++i) {
+                    const shots::Shot& shot = recorded[i / kSeeds];
+                    const shots::Outcome out = shots::play(shot, cpu(style, level), Side(seat),
+                                                           std::uint32_t(i + 1) * 7919u);
                     touched[level][seat] += out.touched;
                     returned[level][seat] += out.returned;
                     if (seat == kSideRight) {
-                        direct[level] += out.returned && recorded[i].kind[shots::kDirect];
-                        wall[level] += out.returned && recorded[i].kind[shots::kWall];
+                        direct[level] += out.returned && shot.kind[shots::kDirect];
+                        wall[level] += out.returned && shot.kind[shots::kWall];
                     }
                 }
             }
         }
-        std::printf("  %-9s recorded shots returned (right/left of %d):", kStyles[style], count);
+        const int plays = count * kSeeds;
+        std::printf("  %-9s recorded shots returned (right/left of %d):", kStyles[style], plays);
         for (int level = 0; level < kCpuLevelCount; ++level)
             std::printf(" %d/%d", returned[level][1], returned[level][0]);
         std::printf("\n");
         for (int seat = 0; seat < 2; ++seat) {
-            // Very Easy loses most of these balls; Godlike loses almost none.
-            CHECK(returned[0][seat] * 100 <= count * 50);
-            CHECK(returned[4][seat] * 100 >= count * 96);
+            // Very Easy goes for most balls and loses many; Godlike loses
+            // almost none.
+            CHECK(touched[0][seat] * 100 >= plays * 60);
+            CHECK(returned[0][seat] * 100 <= plays * 65);
+            CHECK(returned[5][seat] * 100 >= plays * 99);
             // Each step up the ladder is one a player can feel.
-            CHECK((returned[1][seat] - returned[0][seat]) * 100 >= count * 20);
-            CHECK((returned[2][seat] - returned[1][seat]) * 100 >= count * 10);
+            CHECK((returned[1][seat] - returned[0][seat]) * 100 >= plays * 8);
+            CHECK((touched[1][seat] - touched[0][seat]) * 100 >= plays * 12);
+            CHECK((returned[2][seat] - returned[1][seat]) * 100 >= plays * 10);
             CHECK(returned[3][seat] > returned[2][seat]);
-            CHECK(returned[4][seat] >= returned[3][seat] - 1);
-            // Unlike the old Casual, Easy and Medium leave openings.
-            CHECK(returned[1][seat] * 100 <= count * 85);
-            CHECK(returned[2][seat] * 100 <= count * 98);
+            CHECK(returned[4][seat] > returned[3][seat]);
+            CHECK(returned[5][seat] > returned[4][seat]);
+            // Very Hard sits between Hard and Godlike.
+            CHECK(returned[4][seat] * 100 >= plays * 95);
+            CHECK(returned[4][seat] * 200 <= plays * 199); // 99.5%
+            // Unlike the old Casual, Easy and Medium leave openings, and
+            // Hard misses a ball now and then.
+            CHECK(returned[1][seat] * 100 <= plays * 85);
+            CHECK(returned[2][seat] * 100 <= plays * 96);
+            CHECK(returned[3][seat] * 100 >= plays * 90);
             for (int level = 0; level < kCpuLevelCount; ++level)
                 CHECK(touched[level][seat] >= returned[level][seat]);
         }
+        CHECK((returned[3][0] + returned[3][1]) * 100 <= plays * 197); // 98.5%
         // Seats agree (the shots are mirrored exactly).
         for (int level = 0; level < kCpuLevelCount; ++level) {
             const int gap = returned[level][0] - returned[level][1];
-            CHECK(gap * 100 <= count * 4 && -gap * 100 <= count * 4);
+            CHECK(gap * 100 <= plays * 4 && -gap * 100 <= plays * 4);
         }
         // Easy returns the straightforward balls; its trouble is the wall.
-        CHECK(direct[1] * 100 >= kinds[shots::kDirect] * 90);
-        CHECK(wall[1] * 100 <= kinds[shots::kWall] * 80);
-        CHECK(wall[2] * 100 >= kinds[shots::kWall] * 85);
+        CHECK(direct[1] * 100 >= kinds[shots::kDirect] * kSeeds * 80);
+        CHECK(wall[1] * 100 <= kinds[shots::kWall] * kSeeds * 80);
+        CHECK(wall[2] * 100 >= kinds[shots::kWall] * kSeeds * 80);
+        // Medium and Hard also lose some of the plain balls.
+        CHECK(direct[2] < kinds[shots::kDirect] * kSeeds);
+        CHECK(direct[3] < kinds[shots::kDirect] * kSeeds);
     }
     return 0;
 }
@@ -400,7 +437,7 @@ int testCpuMatchTermination() {
     }
     // Same tier and style on both sides: the longest rallies there are.
     for (int style = 0; style < kCpuStyleCount; ++style) {
-        const MatchResult r = runCpuMatch(cpu(style, 4), cpu(style, 4), 31337u);
+        const MatchResult r = runCpuMatch(cpu(style, 5), cpu(style, 5), 31337u);
         CHECK(r.finished);
         ++matches;
     }
@@ -427,7 +464,11 @@ int testDifficultyOrdering() {
             std::printf("  ordering %-9s %-9s > %-9s: won %d/3 left, %d/3 right, points %d-%d\n",
                         kStyles[style], kLevels[level + 1], kLevels[level], wins[0], wins[1],
                         strong, weak);
-            CHECK(wins[0] >= 2 && wins[1] >= 2);
+            // Very Easy and Easy Defense both receive the first ball from the
+            // ground and serve alike, so the seat that serves first decides
+            // some of their matches; Easy must still win the pairing.
+            if (style == 0 && level == 0) CHECK(wins[0] + wins[1] >= 3);
+            else CHECK(wins[0] >= 2 && wins[1] >= 2);
             CHECK(strong > weak);
         }
     }
@@ -437,7 +478,7 @@ int testDifficultyOrdering() {
 int testStrongerTiersRallyLonger() {
     // Touches per point grow with the tier in a mirror match.
     double previous = 0;
-    for (int level : {0, 2, 4}) {
+    for (int level : {0, 2, 5}) {
         int touches = 0, points = 0;
         for (std::uint32_t seed = 1; seed <= 2; ++seed) {
             const MatchResult r = runCpuMatch(cpu(0, level), cpu(0, level), seed * 31337u);
@@ -541,9 +582,10 @@ int testSinglePlayerServeReturns() {
     for (int level = 0; level < kCpuLevelCount; ++level)
         std::printf(" %s %d (%d)", kLevels[level], aces[level], returns[level]);
     std::printf("\n");
-    CHECK(aces[0] >= 16 && returns[0] >= 8);
-    CHECK(aces[0] > aces[1] && aces[1] >= aces[2] && aces[2] >= aces[3] && aces[3] >= aces[4]);
-    for (int level = 1; level < kCpuLevelCount; ++level) CHECK(returns[level] >= 60);
+    // No serve is a free point: even Very Easy gets to most of them.
+    CHECK(returns[0] >= 52 && aces[0] <= 12);
+    for (int level = 1; level < kCpuLevelCount; ++level) CHECK(returns[level] >= 58);
+    CHECK(aces[5] == 0);
     return 0;
 }
 

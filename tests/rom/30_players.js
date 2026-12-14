@@ -24,7 +24,7 @@ function press(...buttons) {
 }
 boot("SETTINGS DEFAULTS");
 press("Down", "A", "Down", "Down", "Right", "Right", "R", "Up", "Up", "Right", "B");
-// Left Balanced at Godlike, right human using port one. Store the right
+// Left Balanced at Very Hard, right human using port one. Store the right
 // CPU's Offensive style and Very Easy tier too.
 // Down skips the human left side's hidden rows. Configure the right CPU
 // before switching it to human, then navigate back to the left side.

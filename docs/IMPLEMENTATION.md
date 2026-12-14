@@ -115,19 +115,29 @@ A tick is 1/75 s at normal speed. Every tier uses the same controller
 inputs, physics and rules as a human. Its mistakes come from the ball it
 believes in: until it has read a touch or a rebound it keeps following the
 old flight. The same belief drives positioning, jump timing and shot plans,
-so a late read shows as a late turn, not as a random miss. Long rallies tire
-every tier: after 10, 15, 20, 30 and 45 seconds (Very Easy to Godlike) each
+so a late read shows as a late turn. Long rallies tire
+every tier: after 10, 15, 20, 30, 38 and 45 seconds (Very Easy to Godlike) each
 read slows by one more tick every two seconds, which also ends any rally
 between two CPUs. Very Easy and Easy receive the first ball from the ground
 and use their style on serves and after their first touch.
 
+Every tier below Godlike also slips, the way a player does. Each opponent
+touch rolls two seeded chances: a lapse reads that touch up to 30 ticks
+later, and a misjudged ball is believed up to 70 units to one side until the
+bot's next own touch. Both are twice as likely for a flat or falling ball and
+half as likely for a steep lob, so a pressing shot draws the error. Very Easy
+and Easy instead stand 7 to 14 units wrong under every ball, which keeps one
+serve from winning the same way every time. The rolls come from the match
+seed, so a recording still replays exactly.
+
 | Difficulty | What it can read |
 | --- | --- |
-| Very Easy | A touch 20 ticks late, no rebounds. |
+| Very Easy | A touch 20 ticks late; a wall or net rebound 14 ticks after it happens. |
 | Easy | A touch 12 ticks late; a wall or net rebound 10 ticks after it happens. |
-| Medium | A touch 8 ticks late; wall rebounds once they are 15 ticks away; net deflections after they happen. |
-| Hard | A touch 3 ticks late; every rebound except off the net cap. |
-| Godlike | Everything, at once. |
+| Medium | A touch 8 ticks late; wall rebounds once they are 25 ticks away; net deflections after they happen. Lapse 10%, misjudged ball 16% of opponent touches. |
+| Hard | A touch 3 ticks late; every rebound except off the net cap. Lapse 9%, misjudged ball 16%. |
+| Very Hard | A touch 2 ticks late; every rebound. Lapse 5%, misjudged ball 7%. |
+| Godlike | Everything, at once. No slips. |
 
 Defensive is the upstream `reduced.lua` and Offensive is `hyp014.lua`.
 Balanced is a Blobby 64 addition built on Hyp014's contact search.
@@ -137,21 +147,31 @@ Balanced is a Blobby 64 addition built on Hyp014's contact search.
 Measured on this core (`./dev shot-lab`, `./dev cpu-lab`; also asserted in
 `./dev test`). The 179 shots are the human's balls from a recorded 4-15 loss
 to the CPU, replayed in isolation with the hitter standing still; 133 of them
-come off the CPU's back wall. Share returned over the net, right seat (the
-left seat matches within one shot):
+come off the CPU's back wall. Each shot is played 8 times, every play with a
+seed of its own, because the slips are random. Share returned over the net,
+right seat:
 
 | Tier | Defensive | Offensive | Balanced |
 | --- | --- | --- | --- |
-| Very Easy | 37% | 41% | 40% |
-| Easy | 70% | 75% | 72% |
-| Medium | 94% | 96% | 93% |
-| Hard | 99% | 100% | 98% |
+| Very Easy | 49% | 53% | 51% |
+| Easy | 69% | 75% | 73% |
+| Medium | 93% | 92% | 90% |
+| Hard | 96% | 95% | 94% |
+| Very Hard | 98% | 98% | 97% |
 | Godlike | 100% | 100% | 99% |
 
-In seeded CPU matches the stronger neighbouring tier wins in both seats for
-every style, and every match ends. Against Hard Defensive, Hard Offensive
-sends 14% of its balls short and 72% off the back wall; Hard Balanced sends
-58% short, 11% deep and 26% off the back wall.
+Very Easy touches 65% of these shots and Easy 90%. `./dev shot-lab` also
+plays a family of jump serves from the start of a match (the server steps
+left for 1 to 12 ticks and jumps with a short or a long press): every tier
+touches at least 93% of them, so no serve is a free point; Very Easy returns
+about two thirds and Hard to Godlike 96% to 100%.
+
+In seeded CPU matches the stronger neighbouring tier wins the pairing for
+every style, and every match ends. Two pairings are not won in every seat:
+Easy against Very Easy Defensive (10 of 16 matches) and Hard against Medium
+Balanced (14 of 16). Against Hard Defensive, Hard Offensive sends 14% of its
+balls short and 72% off the back wall; Hard Balanced sends 56% short, 10%
+deep and 29% off the back wall.
 
 ### Background
 

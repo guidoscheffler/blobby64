@@ -1031,7 +1031,7 @@ void drawModeSelect(App& app, InputSystem& input) {
     int y = top+68;
     static const char* const styles[kCpuStyleCount] = {"DEFENSIVE", "OFFENSIVE", "BALANCED"};
     static const char* const levels[kCpuLevelCount] = {
-        "VERY EASY", "EASY", "MEDIUM", "HARD", "GODLIKE"};
+        "VERY EASY", "EASY", "MEDIUM", "HARD", "VERY HARD", "GODLIKE"};
     for (int i = 0; i < 2; ++i) {
         const auto& p = app.opts.players[i];
         const int row = 1 + 3*i;

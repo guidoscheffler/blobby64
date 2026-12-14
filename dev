@@ -14,6 +14,8 @@ Usage: ./dev COMMAND
   replay-recording FILE  Replay a play capture and verify its state checks
   test-recording    Play the recording ROM in ares and verify the captured replay
   shots FILE        Print the incoming shots of a play capture (SHOT lines)
+  analyze [-v] [FILE...]  Tuning statistics per match and matchup from play
+                    captures (default: ./blobby64-recording-*.log; -v lists points)
   shot-lab [FILE]   Replay SHOT lines against every CPU tier, style and seat
                     (default: tests/data/recorded_shots.txt)
   cpu-lab           Seeded CPU matches: tier ordering, termination, shot mix
@@ -54,6 +56,18 @@ case "${1:-help}" in
     fi
     run builder make -s -f Makefile.n64 build/lab/extract_shots
     run builder build/lab/extract_shots < "$2" ;;
+  analyze)
+    shift
+    [ "${1:-}" = -v ] && { verbose=(-v); shift; } || verbose=()
+    [ "$#" -gt 0 ] || set -- blobby64-recording-*.log
+    for f in "$@"; do
+      if [ ! -f "$f" ] || [ "${f#/}" != "$f" ]; then
+        echo "Usage: ./dev analyze [-v] [FILE...] (paths relative to the repository)" >&2
+        exit 2
+      fi
+    done
+    run builder make -s -f Makefile.n64 build/lab/analyze_recordings
+    run builder build/lab/analyze_recordings ${verbose[@]+"${verbose[@]}"} "$@" ;;
   shot-lab)
     shots=${2:-tests/data/recorded_shots.txt}
     if [ ! -f "$shots" ]; then

@@ -52,11 +52,9 @@ press("A");
 expect("STATE TITLE");
 ares.clearLog();
 serve(0);
-expect("POINT P1 1-0 GROUND");
-if (ares.log().includes("TOUCH P2")) throw new Error("Very Easy returned the serve: " + ares.log());
+// Very Easy goes for the ball too: the serve is not a free point.
+expect("TOUCH P2 1");
 ares.setRenderer("angrylion");
 ares.waitFrames(8);
-ares.screenshot().save("build/test-results/very-easy-ace.png");
-ares.writeFile("build/test-results/very-easy-ace.log", ares.log());
-ares.closeRom();
-console.log("PASS CPU difficulty via controller serve");
+ares.screenshot().save("build/test-results/very-easy-serve.png");
+ares.writeFile("build/test-results/very-easy-serve.log", ares.log());

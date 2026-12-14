@@ -10,6 +10,9 @@
 //   returned - the ball came back across the net while still in play
 // Shots are grouped by what the ball does before it comes down to head
 // height: direct, back-wall rebound, net deflection, short (near the net).
+// A last table plays jump serves from the start of a match, where the
+// receiver waits at its own spot: the server steps left for 1 to 12 ticks
+// and jumps with a short or a long press.
 #include "../tests/shots/shots.hpp"
 #include "lab_configs.hpp"
 
@@ -26,7 +29,7 @@ using namespace blobby64::shots;
 namespace {
 
 struct Tally { int total = 0, touched = 0, returned = 0; };
-constexpr int kSeeds = 4;
+constexpr int kSeeds = 8;
 
 void table(const char* title, const std::vector<Shot>& set) {
     std::printf("\n%s: %zu shots x %d seeds; cells are touched%%/returned%% (shots)\n", title,
@@ -37,9 +40,12 @@ void table(const char* title, const std::vector<Shot>& set) {
     for (const LabConfig& config : kLabConfigs) {
         for (Side seat : {kSideRight, kSideLeft}) {
             Tally tally[kKinds + 1];
+            std::uint32_t plays = 0;
             for (const Shot& shot : set) {
                 for (int seed = 1; seed <= kSeeds; ++seed) {
-                    const Outcome out = play(shot, config.player, seat, seed * 7919u);
+                    // A seed of its own for every play: the slips are rolled
+                    // from it, and one seed would slip on every shot alike.
+                    const Outcome out = play(shot, config.player, seat, ++plays * 7919u);
                     for (int k = 0; k <= kKinds; ++k) {
                         if (k < kKinds && !shot.kind[k]) continue;
                         ++tally[k].total;
@@ -56,6 +62,67 @@ void table(const char* title, const std::vector<Shot>& set) {
             }
             std::printf("\n");
         }
+    }
+}
+
+// One jump serve from the left against `config` on the right. False when the
+// ball never reaches the receiver's half.
+bool serve(int approach, int hold, PlayerConfig config, std::uint32_t seed, Outcome& out) {
+    GameOptions options;
+    options.players[kSideRight] = config;
+    Game game;
+    game.configure(options, seed);
+    game.startMatch(false);
+    out = {};
+    bool crossed = false;
+    for (int step = 0; step < 900; ++step) {
+        game.setHumanInput(kSideLeft, Input{step < approach, false, step >= 30 && step < 30 + hold});
+        game.step();
+        MatchEventOut events[Game::kMaxOutEvents];
+        const int n = game.pollEvents(events, Game::kMaxOutEvents);
+        for (int e = 0; e < n; ++e) {
+            if (events[e].type == MatchEventType::kTouchCounted && events[e].side == kSideRight)
+                out.touched = true;
+            if (events[e].type == MatchEventType::kPointScored) return crossed;
+        }
+        const bool home = game.match().physics().ballPosition().x > kNetPositionX;
+        crossed |= home;
+        if (out.touched && !home && !game.match().getBallDown()) {
+            out.returned = true;
+            return true;
+        }
+    }
+    return crossed;
+}
+
+void serves() {
+    std::printf("\nJump serves: step left 1-12 ticks, short or long jump, %d seeds; "
+                "touched%%/returned%% (serves over the net)\n", kSeeds);
+    std::printf("%-20s %14s %14s %14s\n", "config", "short jump", "long jump", "all");
+    for (const LabConfig& config : kLabConfigs) {
+        Tally tally[3];
+        std::uint32_t plays = 0;
+        for (int approach = 1; approach <= 12; ++approach) {
+            for (int press = 0; press < 2; ++press) {
+                for (int seed = 1; seed <= kSeeds; ++seed) {
+                    Outcome out;
+                    if (!serve(approach, press ? 40 : 6, config.player, ++plays * 7919u, out))
+                        continue;
+                    for (Tally* t : {&tally[press], &tally[2]}) {
+                        ++t->total;
+                        t->touched += out.touched;
+                        t->returned += out.returned;
+                    }
+                }
+            }
+        }
+        std::printf("%-20s", config.name);
+        for (const Tally& t : tally) {
+            if (!t.total) { std::printf(" %14s", "-"); continue; }
+            std::printf("  %3d/%3d (%3d)", 100 * t.touched / t.total, 100 * t.returned / t.total,
+                        t.total / kSeeds);
+        }
+        std::printf("\n");
     }
 }
 
@@ -84,5 +151,6 @@ int main() {
     }
     if (!recorded.empty()) table("Recorded shots", recorded);
     table("Synthetic fan", fan);
+    serves();
     return 0;
 }

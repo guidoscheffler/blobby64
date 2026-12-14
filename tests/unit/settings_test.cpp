@@ -44,12 +44,12 @@ int test_settings() {
         for (int level = 0; level < blobby64::kCpuLevelCount; ++level) {
             OptionsUi in;
             in.players[0] = {true, CpuStyle(style), CpuLevel(level)};
-            in.players[1] = {false, CpuStyle(2 - style), CpuLevel(4 - level)};
+            in.players[1] = {false, CpuStyle(2 - style), CpuLevel(blobby64::kCpuLevelCount - 1 - level)};
             if (!decodeSettings(encodeSettings(in), out) ||
                 out.players[0].style != CpuStyle(style) || out.players[0].level != CpuLevel(level) ||
                 !out.players[0].cpu || out.players[1].cpu ||
                 out.players[1].style != CpuStyle(2 - style) ||
-                out.players[1].level != CpuLevel(4 - level)) return 11;
+                out.players[1].level != CpuLevel(blobby64::kCpuLevelCount - 1 - level)) return 11;
         }
     }
 
@@ -59,9 +59,9 @@ int test_settings() {
         if (decodeSettings(damaged, out)) return 3;
     }
     // Even a valid CRC cannot make an unsupported format or bad menu index safe.
-    // Seat bytes: tier 5, style 3 and the two unused bits are all invalid.
+    // Seat bytes: tier 6, style 3 and the two unused bits are all invalid.
     const uint8_t invalid[][2] = {{0,0},{1,5},{1,0x54},{1,0x12},{2,128},{4,121},{4,29},{4,76},
-                                  {5,5},{5,0x18},{6,0x20},{6,0x40}};
+                                  {5,6},{5,0x18},{6,0x20},{6,0x40}};
     for (const auto& entry : invalid) {
         SettingsRecord bad = good;
         bad.bytes[entry[0]] = entry[1];

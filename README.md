@@ -18,7 +18,7 @@ Richard Bertrand ([blobbyvolley.de](http://blobbyvolley.de)).
 
 - Local matches for zero, one or two humans, with each side set to Human or CPU
 - All ten Blobby Volley 2 rule sets
-- CPU opponents with three play styles and five difficulty levels
+- CPU opponents with three play styles and six difficulty levels
 - Beach and stadium courts, selectable blob colors, optional shadows and blood
 - Music, ambience and effects with separate volume levels
 - Rumble Pak support
@@ -114,14 +114,16 @@ human on the left against a Balanced, Medium CPU on the right.
 
 | Difficulty | What a player sees |
 | --- | --- |
-| Very Easy | Waits deep, runs for the ball only when it is low, receives from the ground. |
+| Very Easy | Reacts late and receives from the ground. It gets to most balls, also a serve off its back wall, but often plays them badly. |
 | Easy | Returns plain balls from the ground, is often late for wall rebounds, jumps only for a slow, high ball on its side. |
-| Medium | Plays its style fully, turns late for rebounds, is caught by net deflections and short balls. |
-| Hard | Rarely wrong-footed; aims ground shots away from where the opponent stands. |
+| Medium | Plays its style fully, turns late for rebounds, is caught by net deflections and short balls, and misjudges a ball now and then. |
+| Hard | Rarely wrong-footed; aims ground shots away from where the opponent stands. Misjudges a ball only occasionally. |
+| Very Hard | Reads every rebound and misjudges a ball about half as often as Hard. |
 | Godlike | Plans the contact as soon as the ball is struck and keeps multi-touch attacks together. |
 
 The CPU uses the same inputs, physics and rules as a human. Its mistakes come
-from reading the ball late, not from random misses.
+from reading the ball late and, below Godlike, from the occasional lapse or
+misjudged ball, most often against a flat, fast shot.
 
 ## Development
 
@@ -152,6 +154,7 @@ CPU tuning and match recording:
 | `./dev test-recording` | Capture a match in ares and verify its replay |
 | `./dev replay-recording FILE` | Replay a saved recording and check its simulation state |
 | `./dev shots FILE` | Print the incoming shots of a saved recording as `SHOT` lines |
+| `./dev analyze [-v] [FILE...]` | Tuning statistics per match and matchup; defaults to `blobby64-recording-*.log` |
 | `./dev shot-lab [FILE]` | Play `SHOT` lines against every CPU tier, style and seat |
 | `./dev cpu-lab` | Seeded CPU matches: tier ordering, termination and shot mix |
 
@@ -171,27 +174,12 @@ CPU tuning and match recording:
 The tested toolchain versions are pinned in `compose.yaml` and recorded in
 `docs/toolchain-lock.txt`.
 
-### Recording a match in ares
-
-A recorded match can be replayed on the native game core, for example to tune
-the CPU against real shots.
-
-1. Run `./dev build-recording` and open `build/blobby64-recording.z64` in
-   desktop ares.
-2. Open **Tools → Tracer**. On the **Cartridge ISViewer** row, enable
-   **Log to File** and turn **Show Prefix** off.
-3. Play a match with rewind and save states off. Finish it, or use
-   **Start → Quit to Title**, then close the ROM to flush the log.
-4. The `blobby64-recording-*.log` is written beside the ROM, or to the folder
-   set under **Settings → Paths → Debugging Files**.
-
-`./dev replay-recording FILE` verifies the recording, `./dev shots FILE` lists
-its incoming shots, and `./dev shot-lab` plays them against every CPU tier.
-
 ### Further documentation
 
 - [Implementation notes](docs/IMPLEMENTATION.md): port differences, save
   format, CPU measurements, platform findings, release packaging
+- [Recordings](docs/RECORDINGS.md): recording a match in ares, replaying and
+  analyzing it for CPU tuning
 - [Validation](docs/VALIDATION.md): test coverage and the hardware checklist
 - [Upstream references](docs/UPSTREAM.md): SDK, emulator and Blobby Volley 2
   sources

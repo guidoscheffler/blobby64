@@ -104,11 +104,16 @@ build/lab/%: tools/%.cpp $(wildcard tools/*.hpp) tests/shots/shots.hpp $(CORE_CP
 # reference. Never reuse optimized native objects in the sanitized binaries.
 SAN_FLAGS := -std=gnu++17 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc
 .PHONY: sanitize
+# ASan's stack-use-after-return check moves every frame that holds an
+# addressable local to a fake stack. The CPU's ball predictions make millions
+# of such calls, which turned the 20 second CPU tests into a run of over an
+# hour, so that one check is off; all other ASan and UBSan checks stay on.
+SAN_RUN := ASAN_OPTIONS=detect_stack_use_after_return=0
 sanitize:
 	@mkdir -p build/memory
 	g++ $(SAN_FLAGS) -Itests/reference/upstream $(CORE_CPP) $(UNIT_CPP) $(RELAX_UNIT_CPP) $(REF_CPP) -o build/memory/unit-tests
-	build/memory/unit-tests
+	$(SAN_RUN) build/memory/unit-tests
 	g++ $(SAN_FLAGS) $(CORE_CPP) tests/memory/exhibition.cpp -o build/memory/exhibition
-	build/memory/exhibition
+	$(SAN_RUN) build/memory/exhibition
 
 -include $(OBJS:.o=.d)

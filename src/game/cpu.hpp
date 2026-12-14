@@ -37,19 +37,24 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 // produced input is mirrored back (upstream swaps the state and calls
 // swapSides() on the output).
 //
-// Difficulty (Blobby 64): five tiers, independent of the play style. Upstream
+// Difficulty (Blobby 64): six tiers, independent of the play style. Upstream
 // maps a "strength" slider through ScriptedInputSource (frozen input after an
 // opponent touch, a randomly mis-estimated ball after bounces, a random own-
 // position error, rally fatigue). The port keeps the two ideas a player can
 // read from the court - the late reaction and the fatigue - and replaces the
 // random mis-estimates with a deterministic belief about the ball:
 //   - the bot acts on the ball it believes in. An opponent touch is read
-//     `reaction` ticks late, its own touch and any rebound it did not
-//     anticipate `reread` ticks late; until then it follows the old flight;
+//     `reaction` ticks late, its own touch `reread` ticks late and a rebound
+//     it did not anticipate `rebound` ticks late; until then it follows the
+//     old flight;
 //   - `unread` lists the rebounds (walls, net side, net cap) the tier cannot
 //     predict. The same model drives every prediction and shot plan;
 //   - weak tiers receive the first ball from the ground, strong tiers place
-//     shots away from the opponent.
+//     shots away from the opponent;
+//   - every tier below Godlike slips now and then, the way a player does: a
+//     seeded roll per opponent touch can delay that read (a lapse) or shift
+//     the believed ball sideways until the bot's next touch (a misjudged
+//     ball), more often when the ball comes flat and fast.
 // Styles: Defense is reduced.lua, Attack is hyp014.lua (hyp014.cpp), and
 // Placement drives hyp014's contact search with short, deep and banked
 // targets.
@@ -62,9 +67,9 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 
 namespace blobby64 {
 
-enum class CpuLevel : int { kVeryEasy = 0, kEasy, kMedium, kHard, kGodlike };
+enum class CpuLevel : int { kVeryEasy = 0, kEasy, kMedium, kHard, kVeryHard, kGodlike };
 enum class CpuStyle : int { kDefense = 0, kAttack, kPlacement };
-constexpr int kCpuLevelCount = 5;
+constexpr int kCpuLevelCount = 6;
 constexpr int kCpuStyleCount = 3;
 
 struct PlayerConfig {
@@ -76,7 +81,8 @@ struct PlayerConfig {
 // What a difficulty tier can and cannot do. All times are simulation ticks.
 struct CpuTier {
     int reaction;     // late read of an opponent touch
-    int reread;       // late read of an own touch or an unanticipated rebound
+    int reread;       // late read of an own touch
+    int rebound;      // late read of a rebound it did not anticipate
     int unread;       // Physics::kHit* rebounds the tier never predicts
     int lateRead;     // rebounds it predicts only once they are close
     int foresight;    // ... that is, at most this many ticks of flight ahead
@@ -88,20 +94,31 @@ struct CpuTier {
     int home;          // waiting spot, units from its own back wall
     bool jumpsForSetups; // leaves the ground for a slow, readable ball
     bool readsOpponent;  // aims away from where the opponent stands
+    // Slips, rolled once per opponent touch (chances per 1000, doubled for a
+    // flat or falling ball and halved for a steep lob):
+    int lapseChance;    // this touch is read up to `lapseTicks` later
+    int lapseTicks;
+    int misjudgeChance; // the ball is believed up to `misjudge` units aside
+    int misjudge;       // until the bot's next own touch
 };
 
 constexpr CpuTier kCpuTiers[kCpuLevelCount] = {
-    // Very Easy: reacts late, waits deep, runs for the ball only once it is low.
-    {20, 20, Physics::kHitWalls | Physics::kHitNet, 0, 0, 10, 4, 346, 12, 100, false, false},
-    // Easy: follows the ball's flight from the ground; rebounds are news.
-    {12, 10, Physics::kHitWalls | Physics::kHitNet, 0, 0, 15, 30, 310, 0, 172, true, false},
+    // Very Easy: reacts late and runs for the ball once it comes down, with
+    // short breaks. It gets to most balls, including a serve off its back
+    // wall, and stands a little wrong under every one.
+    {20, 20, 14, Physics::kHitWalls | Physics::kHitNet, 0, 0, 10, 6, 260, 2, 130, false, false, 0, 0, 1000, 14},
+    // Easy: follows the ball's flight from the ground; rebounds are news, and
+    // it stands a little wrong under every ball.
+    {12, 10, 10, Physics::kHitWalls | Physics::kHitNet, 0, 0, 15, 30, 310, 0, 172, true, false, 0, 0, 1000, 14},
     // Medium: plays the style; sees a wall rebound coming late and a net
-    // deflection not at all.
-    {8, 8, Physics::kHitNet, Physics::kHitWalls, 15, 20, 0, 0, 0, 0, false, false},
-    // Hard: only the net cap still surprises it; places shots.
-    {3, 3, Physics::kHitNetCap, 0, 0, 30, 0, 0, 0, 0, false, true},
-    // Godlike: reads everything at once.
-    {0, 0, 0, 0, 0, 45, 0, 0, 0, 0, false, true},
+    // deflection not at all, and slips on some balls of any kind.
+    {8, 8, 8, Physics::kHitNet, Physics::kHitWalls, 25, 20, 0, 0, 0, 0, false, false, 100, 30, 160, 70},
+    // Hard: only the net cap still surprises it; places shots; slips rarely.
+    {3, 3, 3, Physics::kHitNetCap, 0, 0, 30, 0, 0, 0, 0, false, true, 90, 30, 160, 70},
+    // Very Hard: reads every rebound and slips about half as often as Hard.
+    {2, 2, 2, 0, 0, 0, 38, 0, 0, 0, 0, false, true, 50, 30, 70, 70},
+    // Godlike: reads everything at once and never slips.
+    {0, 0, 0, 0, 0, 0, 45, 0, 0, 0, 0, false, true, 0, 0, 0, 0},
 };
 
 class CpuBot {
@@ -168,7 +185,9 @@ private:
     }
     bool reboundComesIntoView() const noexcept;
     int fatigue() const noexcept;
-    void updateBelief(const PhysState& world, bool gameRunning, bool oppTouched) noexcept;
+    void rollSlips(const PhysState& world) noexcept;
+    void updateBelief(const PhysState& world, bool gameRunning, bool oppTouched,
+                      bool ownTouched) noexcept;
 
     Side mSide = kSideLeft;
     CpuStyle mStyle = CpuStyle::kDefense;
@@ -187,6 +206,7 @@ private:
         Vec2 expected, velocity;
     } mHyp;
     Prng mRng;
+    Prng mSlipRng; // slips only, so the serve and shot choices keep their stream
 
     // reduced.lua state
     bool mModeLock = false;
@@ -200,10 +220,13 @@ private:
     // Belief state
     Vec2 mBeliefPos, mBeliefVel;
     int mLateRead = 0;      // > 0: acting on the old flight
+    int mLapse = 0;         // extra ticks on the read of the last opponent touch
+    fx_t mMisjudge = 0;     // sideways error of the believed ball
     int mCalm = 0;          // ticks since the last surprise
     bool mSetup = false;    // committed to a jump for this ball
     int mRoundStepCounter = 0;
     int mOldOppTouches = 0;
+    int mOldOwnTouches = 0;
     int mServeWaitSteps = 0;
 
     // moveto()/jump() outputs for this step (bot_api.lua globals)

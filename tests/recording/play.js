@@ -26,7 +26,7 @@ ares.wait(0.25);
 // Configure Blitz at 120 Hz, then pick Easy on the right.
 press("Down", "A", "Down", "Right", "Right", "Up", "Down", "Down", "Right", "Right", "B");
 press("A", "Up", "Left", "Start");
-expect("MODE 1P left=0/1/3 right=1/0/1");
+expect("MODE 1P left=0/2/3 right=1/2/1");
 expect("RULES BLITZ target=2 base=15");
 expect("B64REC BEGIN 2");
 expect("STATE SERVE P1 rate=120");

@@ -10,7 +10,8 @@ struct LabConfig {
     blobby64::PlayerConfig player;
 };
 
-inline constexpr const char* kLevelNames[] = {"very easy", "easy", "medium", "hard", "godlike"};
+inline constexpr const char* kLevelNames[] = {"very easy", "easy", "medium", "hard", "very hard",
+                                               "godlike"};
 inline constexpr const char* kStyleNames[] = {"defense", "attack", "placement"};
 
 #define LAB_TIER(level)                                                               \
@@ -30,6 +31,9 @@ inline constexpr LabConfig kLabConfigs[] = {
 #undef LAB_LEVEL
 #define LAB_LEVEL blobby64::CpuLevel::kHard
     LAB_TIER("hard"),
+#undef LAB_LEVEL
+#define LAB_LEVEL blobby64::CpuLevel::kVeryHard
+    LAB_TIER("very hard"),
 #undef LAB_LEVEL
 #define LAB_LEVEL blobby64::CpuLevel::kGodlike
     LAB_TIER("godlike"),

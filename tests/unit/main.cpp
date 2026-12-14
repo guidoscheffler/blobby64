@@ -39,6 +39,8 @@ constexpr TestCase kTests[] = {
 };
 
 int main() {
+    // Line-buffered even into a pipe, so a hanging test shows how far it got.
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);
     int failures = 0;
     for (const TestCase& t : kTests) {
         std::printf("[ RUN  ] %s\n", t.name);
