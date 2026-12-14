@@ -88,7 +88,7 @@ have not been checked systematically.
 5. Check blank EEPROMs, settings retained over power cycles, reset
    to defaults, a cartridge without EEPROM and the failed-save warning.
 6. Play each CPU difficulty from Very Easy to Godlike with every style on
-   both seats. The reception and match figures in the README come from
+   both seats. The reception and match figures in IMPLEMENTATION.md come from
    simulated shots and CPU matches; whether each step feels like one to a
    person is untested. Record a match per tier with the recording ROM.
 7. Listen for stereo wall direction, the two court arrangements, sliders,

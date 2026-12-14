@@ -36,6 +36,9 @@ Paths below are relative to the upstream repository.
 - `data/backgrounds/strand2.bmp` — Richard Bertrand’s beach, resized to 320×240 RGBA5551 with the static post and net shadow removed. Small regions supply palm, cloud and shoreline movement in `src/platform/render3d.cpp`.
 - `data/backgrounds/strand1.bmp` — stadium court, resized to 320×240 RGBA5551 with the static post and net shadow removed. The renderer reuses strips for flag and crowd movement.
 
+`docs/images/gameplay.png` is a screenshot of the ROM running in ares. It shows
+the beach background and ball listed above and is covered by the same licence.
+
 ## Physics and constants
 
 - `src/GameConstants.h` — court, blob, ball and net constants in `src/game/constants.hpp`.
