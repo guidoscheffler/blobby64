@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Guido Scheffler (Blobby 64, a port of Blobby Volley 2)
+#
+# Started by hand (Actions tab, "Run workflow", or "gh workflow run release.yml").
+# It builds the containers at the pinned SDK commits, runs
+# the unit and emulator tests, packages the ROM and publishes a GitHub
+# release. A failing step publishes nothing.
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  # The SDK and emulator commits come from the defaults in compose.yaml and the
+  # toolchain checksum from docker/builder.Dockerfile. The toolchain release
+  # tag is mutable upstream; if its package changes, the image build fails on
+  # the checksum instead of using an untested toolchain.
+  BUILDER_PLATFORM: linux/arm64
+  TESTER_PLATFORM: linux/arm64
+  BUILD_JOBS: 4
+
+jobs:
+  release:
+    # Native arm64, the platform the pins were tested on.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the containers
+        run: ./dev setup
+
+      - name: Report the resolved toolchain
+        run: ./dev versions
+
+      - name: Unit and emulator tests
+        run: ./dev check
+
+      - name: Build and package the ROM
+        run: ./dev package
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          archive=$(ls build/package/blobby64-*.zip)
+          version=$(basename "$archive" .zip)
+          version=${version#blobby64-}
+          rom="build/package/blobby64-$version.z64"
+          cp build/blobby64.z64 "$rom"
+          cat > build/package/notes.md <<NOTES
+          Blobby 64 $version, built from commit $GITHUB_SHA.
+
+          **Downloads**
+
+          - \`blobby64-$version.z64\`: the ROM on its own, for an emulator or a flash cartridge.
+          - \`blobby64-$version.zip\`: the ROM with the license texts, credits and the complete corresponding source code (Blobby 64, Libdragon and Tiny3D).
+
+          Blobby 64 is a port of [Blobby Volley 2](https://github.com/danielknobe/blobbyvolley2) and is free software under the GNU General Public License, version 2 or later, without any warranty. The source code for this ROM is offered here alongside it, in the zip archive and under "Source code" below. The in-game Credits screen names the authors and the licenses.
+
+          Unofficial homebrew, not affiliated with or endorsed by Nintendo.
+          NOTES
+          gh release create "v$version" "$rom" "$archive" \
+            --target "$GITHUB_SHA" \
+            --title "Blobby 64 $version" \
+            --notes-file build/package/notes.md

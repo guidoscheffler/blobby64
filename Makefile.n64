@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Guido Scheffler (Blobby 64, a port of Blobby Volley 2)
+.DEFAULT_GOAL := all
+ROMNAME := blobby64
+BUILD_DIR := build/n64
+SOURCE_DIR := .
+ifeq ($(MEMORY_TEST),1)
+BUILD_DIR := build/memory
+ROMNAME := memory-test
+endif
+ifeq ($(RECORD_PLAY),1)
+BUILD_DIR := build/recording
+ROMNAME := blobby64-recording
+endif
+LIBDRAGON_PREVIEW := 2
+N64_ROM_TITLE := "Blobby 64"
+N64_ROM_EXPANSIONPAK := unused
+N64_ROM_SAVETYPE := eeprom4k
+N64_ROM_REGIONFREE := 1
+
+include $(N64_INST)/include/n64.mk
+include $(T3D_INST)/t3d.mk
+# src/ on the include path so platform files can use "game/..." headers.
+N64_CXXFLAGS += -std=gnu++17 -fno-exceptions -fno-rtti -Isrc -Iassets -fstack-usage
+ifeq ($(MEMORY_TEST),1)
+N64_CXXFLAGS += -DBLOBBY64_MEMORY_TEST -fstack-protector-strong
+endif
+ifeq ($(TRACE),1)
+N64_CXXFLAGS += -DBLOBBY64_TRACE
+endif
+ifeq ($(RECORD_PLAY),1)
+N64_CXXFLAGS += -DBLOBBY64_RECORD_PLAY
+endif
+CFLAGS += -Isrc
+
+# Build stamp shown on the title screen: UTC "YYYYMMDD.HHMM". ./dev package
+# passes BUILD_VERSION so the ROM and its archive carry the same stamp. The
+# header is rewritten only when the stamp changes; only build_version.cpp
+# includes it.
+BUILD_VERSION ?= $(shell date -u +%Y%m%d.%H%M)
+VERSION_HEADER := $(BUILD_DIR)/build_version.gen.h
+N64_CXXFLAGS += -I$(BUILD_DIR)
+.PHONY: FORCE
+FORCE:
+$(VERSION_HEADER): FORCE
+	@mkdir -p $(dir $@)
+	@printf '#define BLOBBY64_BUILD_VERSION "%s"\n' '$(BUILD_VERSION)' > $@.tmp
+	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
+$(BUILD_DIR)/src/platform/build_version.o: $(VERSION_HEADER)
+C_FILES := $(shell find src -name '*.c')
+CPP_FILES := $(shell find src -name '*.cpp')
+OBJS := $(addprefix $(BUILD_DIR)/,$(C_FILES:.c=.o) $(CPP_FILES:.cpp=.o))
+CORE_CPP := $(shell find src/game -name '*.cpp')
+# reference_test.cpp includes the verbatim upstream headers (GNU extensions in
+# Vector.h), so it is compiled with relaxed flags like the reference files.
+UNIT_CPP := $(shell find tests/unit -name '*.cpp' ! -name 'reference_test.cpp')
+RELAX_UNIT_CPP := tests/unit/reference_test.cpp
+RELAX_UNIT_OBJ := build/native/relax/reference_test.o
+# Upstream Blobby Volley 2 physics files (verbatim copies, tests/reference/)
+# compiled natively for the float-vs-fixed-point cross-check harness. They
+# carry their own GPL headers; see tests/reference/README.md and CREDITS.md.
+REF_CPP := $(shell find tests/reference -name '*.cpp')
+REF_OBJ := $(REF_CPP:tests/reference/%.cpp=build/native/ref/%.o)
+
+.PHONY: all test-native
+# Let the SDK generate the ROM, then copy to the public artifact location.
+# The copy is a recipe of the phony target, not a second %.z64 file target:
+# n64.mk applies "%.z64: LDFLAGS+=$(N64_LDFLAGS)" to every matching target and
+# its prerequisites, so chaining two %.z64 targets passed -Tn64.ld twice and the
+# linker of the current toolchain rejects that ("appears multiple times").
+all: $(ROMNAME).z64
+	@mkdir -p build
+	cp $< build/$(ROMNAME).z64
+$(BUILD_DIR)/$(ROMNAME).elf: $(OBJS) | $(T3D_INST)/build/libt3d.a
+
+# Deliberately use the Linux-native compiler (not the MIPS cross-compiler).
+# The upstream reference files are compiled without -Werror/-Wpedantic: they
+# are verbatim GPL sources (e.g. PhysicWorld.cpp carries an intentional
+# #warning about FPU precision on non-x86 targets) and must not be edited.
+build/native/ref/%.o: tests/reference/%.cpp
+	@mkdir -p $(dir $@)
+	g++ -std=gnu++17 -O2 -Itests/reference/upstream -c $< -o $@
+
+$(RELAX_UNIT_OBJ): tests/unit/reference_test.cpp
+	@mkdir -p $(dir $@)
+	g++ -std=gnu++17 -O2 -Wall -Wextra -Isrc -Itests/reference/upstream -c $< -o $@
+
+test-native: $(REF_OBJ) $(RELAX_UNIT_OBJ)
+	@mkdir -p build/native
+	g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -O2 -Isrc $(CORE_CPP) $(UNIT_CPP) $(REF_OBJ) $(RELAX_UNIT_OBJ) -o build/native/unit-tests
+	build/native/unit-tests
+
+build/recording/replay: tools/replay_match.cpp tools/replay_header.hpp $(CORE_CPP) $(wildcard src/game/*.hpp)
+	@mkdir -p $(dir $@)
+	g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -O2 -Isrc $(CORE_CPP) $< -o $@
+
+# CPU measurement tools: shot extraction from a recording, isolated shot
+# comparison and full seeded matches across every tier and style.
+build/lab/%: tools/%.cpp $(wildcard tools/*.hpp) tests/shots/shots.hpp $(CORE_CPP) $(wildcard src/game/*.hpp)
+	@mkdir -p $(dir $@)
+	g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -O2 -Isrc $(CORE_CPP) $< -o $@
+
+# Compile every translation unit with instrumentation, including the float
+# reference. Never reuse optimized native objects in the sanitized binaries.
+SAN_FLAGS := -std=gnu++17 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc
+.PHONY: sanitize
+sanitize:
+	@mkdir -p build/memory
+	g++ $(SAN_FLAGS) -Itests/reference/upstream $(CORE_CPP) $(UNIT_CPP) $(RELAX_UNIT_CPP) $(REF_CPP) -o build/memory/unit-tests
+	build/memory/unit-tests
+	g++ $(SAN_FLAGS) $(CORE_CPP) tests/memory/exhibition.cpp -o build/memory/exhibition
+	build/memory/exhibition
+
+-include $(OBJS:.o=.d)

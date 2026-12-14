@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Guido Scheffler (Blobby 64, a port of Blobby Volley 2)
+name: blobby64
+# The SDK and emulator refs default to the tested commits recorded in
+# docs/toolchain-lock.txt. Update both files together; .env can override them.
+services:
+  builder:
+    image: blobby64-builder:local
+    platform: ${BUILDER_PLATFORM:-linux/arm64}
+    build:
+      context: .
+      dockerfile: docker/builder.Dockerfile
+      args:
+        LIBDRAGON_REF: ${LIBDRAGON_REF:-f26e1c16145e4d6ad7e391e1306513d684083c02}
+        TINY3D_REF: ${TINY3D_REF:-2f509c470d7c031cd0f433fbe76806372432acf8}
+        TOOLCHAIN_TAG: ${TOOLCHAIN_TAG:-toolchain-continuous-prerelease}
+        TOOLCHAIN_SHA256: ${TOOLCHAIN_SHA256:-}
+        BUILD_JOBS: ${BUILD_JOBS:-8}
+    working_dir: /work
+    volumes:
+      - .:/work
+    environment:
+      HOME: /tmp
+    network_mode: none
+  tester:
+    image: blobby64-tester:local
+    platform: ${TESTER_PLATFORM:-linux/arm64}
+    build:
+      context: .
+      dockerfile: docker/tester.Dockerfile
+      args:
+        ARES_REF: ${ARES_REF:-b4ead632f6a983d2e86546a6bba2b7a5c2ccb6c0}
+        BUILD_JOBS: ${BUILD_JOBS:-8}
+    working_dir: /work
+    volumes:
+      - .:/work
+    environment:
+      HOME: /tmp
+    network_mode: none

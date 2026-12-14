@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Guido Scheffler (Blobby 64, a port of Blobby Volley 2)
+set -euo pipefail
+cd "$(dirname "$0")"
+run() { local svc=$1; shift; docker compose run --rm -T --no-deps --user "$(id -u):$(id -g)" "$svc" "$@"; }
+usage() { cat <<'EOF'
+Usage: ./dev COMMAND
+  setup             Build both images (network required)
+  setup-builder     Build SDK image only
+  setup-tester      Build headless emulator image only
+  build             Build blobby64.z64 and copy to build/
+  build-recording   Build build/blobby64-recording.z64 with ISViewer play capture
+  replay-recording FILE  Replay a play capture and verify its state checks
+  test-recording    Play the recording ROM in ares and verify the captured replay
+  shots FILE        Print the incoming shots of a play capture (SHOT lines)
+  shot-lab [FILE]   Replay SHOT lines against every CPU tier, style and seat
+                    (default: tests/data/recorded_shots.txt)
+  cpu-lab           Seeded CPU matches: tier ordering, termination, shot mix
+  test              Native C++ unit tests (inside builder)
+  sanitize          Native ASan/UBSan tests and extended CPU matches
+  stress            Instrumented ROM, stack and heap checks in ares-test
+  test-rom          Build and boot ROM; run tests/rom/*.js
+  screenshot        Build and run boot/menu screenshot script
+  check             Run unit tests, ROM tests, and screenshot
+  package           Build the ROM from scratch and write the redistributable
+                    build/package/blobby64-VERSION.zip (ROM, licences, source)
+  versions          Print exact upstream commits/checksum of built images
+  shell             Interactive builder shell
+  clean             Remove project build output, not Docker images
+  help              Show this message
+
+BLOBBY64_ROM_TEST_TIMEOUT overrides the per-script watchdog in seconds.
+EOF
+}
+case "${1:-help}" in
+  help|-h|--help) usage ;;
+  setup) docker compose build builder tester ;;
+  setup-builder) docker compose build builder ;;
+  setup-tester) docker compose build tester ;;
+  build) run builder make -f Makefile.n64 all ;;
+  build-recording) run builder make -f Makefile.n64 RECORD_PLAY=1 all ;;
+  replay-recording)
+    if [ "$#" -ne 2 ] || [ ! -f "$2" ]; then
+      echo "Usage: ./dev replay-recording FILE" >&2
+      exit 2
+    fi
+    run builder make -f Makefile.n64 build/recording/replay
+    run builder build/recording/replay < "$2" ;;
+  shots)
+    if [ "$#" -ne 2 ] || [ ! -f "$2" ]; then
+      echo "Usage: ./dev shots FILE" >&2
+      exit 2
+    fi
+    run builder make -s -f Makefile.n64 build/lab/extract_shots
+    run builder build/lab/extract_shots < "$2" ;;
+  shot-lab)
+    shots=${2:-tests/data/recorded_shots.txt}
+    if [ ! -f "$shots" ]; then
+      echo "Usage: ./dev shot-lab [FILE]" >&2
+      exit 2
+    fi
+    run builder make -s -f Makefile.n64 build/lab/shot_lab
+    run builder build/lab/shot_lab < "$shots" ;;
+  cpu-lab)
+    run builder make -s -f Makefile.n64 build/lab/cpu_lab
+    run builder build/lab/cpu_lab ;;
+  test-recording)
+    "$0" build-recording
+    mkdir -p build/test-results
+    cart=$(mktemp -d build/test-results/recording.XXXXXX)
+    cp build/blobby64-recording.z64 "$cart/"
+    run tester ares-test tests/recording/play.js "$cart/blobby64-recording.z64" --timeout 120
+    "$0" replay-recording "$cart/play.log" ;;
+  test) run builder make -f Makefile.n64 test-native ;;
+  sanitize)
+    mkdir -p build/memory
+    run builder make -f Makefile.n64 sanitize 2>&1 | tee build/memory/sanitize.log ;;
+  stress)
+    mkdir -p build/memory
+    run builder make -f Makefile.n64 MEMORY_TEST=1 memory-test.z64
+    cart=$(mktemp -d build/memory/cart.XXXXXX)
+    mv memory-test.z64 "$cart/"
+    run tester ares-test tests/memory/stress.js "$cart/memory-test.z64" --timeout 900 2>&1 | tee build/memory/stress.log ;;
+  test-rom)
+    "$0" build
+    mkdir -p build/test-results
+    for script in tests/rom/*.js; do
+      echo "=== $script ==="
+      # Each script gets a fresh cartridge, separate from the player's save.
+      cart=$(mktemp -d build/test-results/cart.XXXXXX)
+      cp build/blobby64.z64 "$cart/blobby64.z64"
+      run tester ares-test "$script" "$cart/blobby64.z64" --timeout "${BLOBBY64_ROM_TEST_TIMEOUT:-120}"
+      unlink "$cart/blobby64.z64"
+      rmdir "$cart" 2>/dev/null || true  # Keep any emulator-generated save files.
+    done ;;
+  screenshot)
+    "$0" build
+    mkdir -p build/test-results
+    run tester ares-test tests/rom/00_boot.js build/blobby64.z64 --timeout 120 ;;
+  check) "$0" test; "$0" test-rom ;;
+  package)
+    # One UTC stamp for the ROM, its title screen and the archive name.
+    version=$(date -u +%Y%m%d.%H%M)
+    rm -rf build/n64 blobby64.z64 build/blobby64.z64 build/package
+    run builder make -f Makefile.n64 BUILD_VERSION="$version" all
+    run builder python3 -B tools/package_release.py "$version" ;;
+  versions)
+    run builder cat /opt/upstream/builder-versions.txt
+    run tester cat /opt/upstream/tester-versions.txt ;;
+  shell) docker compose run --rm --no-deps --user "$(id -u):$(id -g)" builder bash ;;
+  clean) rm -rf build blobby64.z64 blobby64-recording.z64 ;;
+  *) usage >&2; exit 2 ;;
+esac

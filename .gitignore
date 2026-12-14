@@ -1,0 +1,11 @@
+/build/
+/*.z64
+/*.eeprom
+blobby64-recording-*.log
+/.env
+.DS_Store
+# Core dumps written by a crashing tool in a container (working dir is /work).
+/core
+/core.*
+*.o
+*.d

@@ -1,0 +1,6 @@
+.git
+build
+*.z64
+*.eeprom
+.env
+.DS_Store

@@ -1,0 +1,675 @@
+/*=============================================================================
+Blobby 64 — a port of Blobby Volley 2 to the Nintendo 64
+Copyright (C) 2006 Jonathan Sieber (jonathan_sieber@yahoo.de)
+Copyright (C) 2006 Daniel Knobe (daniel-knobe@web.de)
+Copyright (C) 2026 Guido Scheffler (Blobby 64 port)
+
+This file is part of Blobby 64, a modified version of Blobby Volley 2 v1.1.1.
+It was written or adapted from the Blobby Volley 2 sources in 2026 for the
+Nintendo 64 port. CREDITS.md records what was adapted from which upstream file.
+
+This program is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 2 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; if not, write to the Free Software
+Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+=============================================================================*/
+
+// CPU opponent tests:
+//  - the five difficulty tiers read the ball as documented (late reaction,
+//    rebounds they cannot predict) and do so identically on both seats;
+//  - reception improves tier by tier on the recorded human shots
+//    (tests/data/recorded_shots.txt), for every style and both seats;
+//  - the stronger tier wins seeded matches in both seat orientations and
+//    every match terminates;
+//  - the three styles send the ball to different places;
+//  - a CPU side serves, waits out the serve pauses and starts rallies.
+//
+// Thresholds were measured with ./dev shot-lab and ./dev cpu-lab and leave
+// room below the measured values.
+
+#include "../shots/shots.hpp"
+#include "game/cpu.hpp"
+#include "game/game.hpp"
+#include "game/match.hpp"
+#include "game/types.hpp"
+
+#include <cstdio>
+#include <initializer_list>
+
+using namespace blobby64;
+
+namespace {
+
+#define CHECK(cond)                                                     \
+    do {                                                                \
+        if (!(cond)) {                                                  \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            return __LINE__;                                            \
+        }                                                               \
+    } while (0)
+
+constexpr int kStepCap = 900000; // Godlike rallies last minutes before fatigue ends them.
+constexpr const char* kLevels[] = {"very easy", "easy", "medium", "hard", "godlike"};
+constexpr const char* kStyles[] = {"defense", "attack", "placement"};
+
+PlayerConfig cpu(int style, int level) { return {true, CpuStyle(style), CpuLevel(level)}; }
+
+struct MatchResult {
+    bool finished = false;
+    int steps = 0;
+    int score[2] = {};
+    int points = 0, touches = 0;
+    int balls = 0, shortBalls = 0, banked = 0; // what the left side sent over
+};
+
+MatchResult runCpuMatch(PlayerConfig left, PlayerConfig right, std::uint32_t seed) {
+    GameOptions options;
+    options.players[kSideLeft] = left;
+    options.players[kSideRight] = right;
+    Game game;
+    game.configure(options, seed);
+    game.startMatch(false);
+    const Match& match = game.match();
+    MatchResult res;
+    Side half = kSideLeft;
+    for (; res.steps < kStepCap && match.winningPlayer() == kSideNone; ++res.steps) {
+        game.step();
+        MatchEventOut events[Game::kMaxOutEvents];
+        const int n = game.pollEvents(events, Game::kMaxOutEvents);
+        for (int e = 0; e < n; ++e) {
+            res.points += events[e].type == MatchEventType::kPointScored;
+            res.touches += events[e].type == MatchEventType::kTouchCounted;
+        }
+        const PhysState world = match.physics().state();
+        const Side now = world.ballPos.x < kNetPositionX ? kSideLeft : kSideRight;
+        if (now == kSideRight && half == kSideLeft && !match.getBallDown()) {
+            // Follow the ball alone to where the left side's shot comes down.
+            shots::Shot shot;
+            shot.state.world = world;
+            if (shots::classify(shot)) {
+                ++res.balls;
+                res.shortBalls += shot.kind[shots::kShort];
+                res.banked += shot.kind[shots::kWall];
+            }
+        }
+        half = now;
+    }
+    res.finished = match.winningPlayer() != kSideNone;
+    res.score[0] = match.score(kSideLeft);
+    res.score[1] = match.score(kSideRight);
+    return res;
+}
+
+int testMirroredView() {
+    // The right-hand bot sees the court mirrored: whole blob vectors change
+    // sides (upstream PhysicState::swapSides), so it finds its own height
+    // and vertical speed in slot 0.
+    PhysState world = Physics{}.state();
+    world.blobPos[kSideLeft] = {fx_from_int(120), fx_from_int(300)};
+    world.blobVel[kSideLeft] = {fx_from_int(2), fx_from_int(-7)};
+    world.blobPos[kSideRight] = {fx_from_int(650), fx_from_int(410)};
+    world.blobVel[kSideRight] = {fx_from_int(-3), fx_from_int(5)};
+    world.blobState[kSideLeft] = 11;
+    world.blobState[kSideRight] = 22;
+    PhysState mirrored = world;
+    mirrored.swapSides();
+    CHECK(mirrored.blobPos[kSideLeft].x == fx_from_int(150));
+    CHECK(mirrored.blobPos[kSideLeft].y == fx_from_int(410));
+    CHECK(mirrored.blobVel[kSideLeft].x == fx_from_int(3));
+    CHECK(mirrored.blobVel[kSideLeft].y == fx_from_int(5));
+    CHECK(mirrored.blobPos[kSideRight].x == fx_from_int(680));
+    CHECK(mirrored.blobPos[kSideRight].y == fx_from_int(300));
+    CHECK(mirrored.blobVel[kSideRight].x == fx_from_int(-2));
+    CHECK(mirrored.blobVel[kSideRight].y == fx_from_int(-7));
+    CHECK(mirrored.blobState[kSideLeft] == 22 && mirrored.blobState[kSideRight] == 11);
+    mirrored.swapSides();
+    CHECK(mirrored.blobPos[kSideRight].y == world.blobPos[kSideRight].y);
+    CHECK(mirrored.blobVel[kSideLeft].y == world.blobVel[kSideLeft].y);
+    return 0;
+}
+
+int testSeatSymmetry() {
+    // The same two bots on swapped seats must press mirrored buttons for as
+    // long as the mirrored worlds agree. They stop agreeing only where the
+    // reference physics does (the left blobby collides first when both
+    // squeeze the ball at the net), which this run never reaches.
+    for (int style = 0; style < kCpuStyleCount; ++style) {
+        for (int level = 0; level < kCpuLevelCount; ++level) {
+            Match x, y;
+            x.reset(Ruleset::kDefault, 15);
+            y.reset(Ruleset::kDefault, 15);
+            Match::FullState start = y.getState();
+            shots::mirror(start);
+            start.logic.servingPlayer = kSideRight;
+            y.setState(start);
+            CpuBot xa, xb, ya, yb;
+            xa.init(kSideLeft, cpu(style, level), 11, 75);
+            xb.init(kSideRight, cpu(style, level), 22, 75);
+            ya.init(kSideRight, cpu(style, level), 11, 75);
+            yb.init(kSideLeft, cpu(style, level), 22, 75);
+            for (int t = 0; t < 1200; ++t) {
+                const PhysState wx = x.physics().state(), wy = y.physics().state();
+                PhysState back = wy;
+                back.swapSides();
+                if (back.ballPos.x != wx.ballPos.x || back.ballVel.x != wx.ballVel.x) break;
+                const auto input = [](CpuBot& bot, Side side, const Match& m, const PhysState& w) {
+                    return bot.update(side, w, m.touches(side), m.touches(otherSide(side)),
+                                      m.servingPlayer(), m.getBallActive(), !m.getBallDown());
+                };
+                const Input xl = input(xa, kSideLeft, x, wx), xr = input(xb, kSideRight, x, wx);
+                const Input yr = input(ya, kSideRight, y, wy), yl = input(yb, kSideLeft, y, wy);
+                if (xl.left != yr.right || xl.right != yr.left || xl.up != yr.up ||
+                    xr.left != yl.right || xr.right != yl.left || xr.up != yl.up) {
+                    std::printf("FAIL %s %s presses different buttons per seat at tick %d\n",
+                                kLevels[level], kStyles[style], t);
+                    return __LINE__;
+                }
+                x.step(xl, xr);
+                y.step(yl, yr);
+                x.clearOutEvents();
+                y.clearOutEvents();
+            }
+            CHECK(x.stepCount() >= 400); // well past the serve and the first exchange
+        }
+    }
+    return 0;
+}
+
+int testLateReaction() {
+    // After an opponent touch the bot keeps following the old flight for
+    // the tier's reaction time, then reads the real ball.
+    for (int level = 0; level < kCpuLevelCount; ++level) {
+        for (Side side : {kSideLeft, kSideRight}) {
+            const int reaction = kCpuTiers[level].reaction;
+            CpuBot bot;
+            bot.init(side, CpuStyle::kDefense, CpuLevel(level), 5u);
+            const Side other = otherSide(side);
+            PhysState world = Physics{}.state();
+            world.ballPos = {side == kSideLeft ? kServeRightX : kServeLeftX, fx_from_int(300)};
+            bot.update(side, world, 0, 0, other, false, true);
+            // The opponent serves: straight up, far from walls and net.
+            world.ballVel = {0, fx_from_int(-12)};
+            Vec2 old = world.ballPos, oldVel = {};
+            for (int tick = 0; tick <= reaction + 2; ++tick) {
+                Physics::stepBallOnly(world.ballPos, world.ballVel);
+                Physics::stepBallOnly(old, oldVel);
+                bot.update(side, world, 0, 1, other, true, true);
+                const auto state = bot.debugState();
+                PhysState seen = world;
+                if (side == kSideRight) seen.swapSides();
+                const bool reads = state.beliefPos.y == seen.ballPos.y &&
+                                   state.beliefVel.y == seen.ballVel.y;
+                if (tick < reaction) {
+                    CHECK(state.lateRead == reaction - tick);
+                    CHECK(!reads && state.beliefPos.y == old.y);
+                } else {
+                    CHECK(state.lateRead == 0 && reads);
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+int testReboundReading() {
+    // A flat ball into the bot's back wall, and a ball dropping onto the net
+    // cap. Each tier either follows the rebound without a break or flies on
+    // through it and reads the real ball `reread` ticks later.
+    struct Case { Vec2 pos, vel; int hit; };
+    const Case cases[] = {
+        {{fx_from_int(680), fx_from_int(200)}, {fx_from_int(11), fx_from_int(-2)},
+         Physics::kHitRightWall},
+        {{fx_from_int(396), fx_from_int(200)}, {fx_from_int(1) / 4, fx_from_int(4)},
+         Physics::kHitNetCap},
+    };
+    for (int level = 0; level < kCpuLevelCount; ++level) {
+        const CpuTier& tier = kCpuTiers[level];
+        for (const Case& c : cases) {
+            CpuBot bot;
+            bot.init(kSideRight, CpuStyle::kDefense, CpuLevel(level), 5u);
+            PhysState world = Physics{}.state();
+            world.ballPos = c.pos;
+            world.ballVel = c.vel;
+            bot.update(kSideRight, world, 0, 0, kSideLeft, false, true);
+            int bounce = -1, readAgain = -1;
+            for (int tick = 0; tick < 60 && readAgain < 0; ++tick) {
+                const int hit = Physics::stepBallUnread(world.ballPos, world.ballVel, 0);
+                bot.update(kSideRight, world, 0, 0, kSideLeft, true, true);
+                const int late = bot.debugState().lateRead;
+                if (bounce < 0) {
+                    if (hit & c.hit) bounce = tick;
+                    else CHECK(late == 0); // nothing to misread in free flight
+                }
+                if (bounce >= 0 && late == 0) readAgain = tick;
+            }
+            CHECK(bounce >= 0 && readAgain >= 0);
+            // In the bot's mirrored view its back wall is the left one.
+            const int seen = c.hit == Physics::kHitRightWall ? Physics::kHitLeftWall : c.hit;
+            const bool anticipates = !(tier.unread & seen);
+            if (readAgain - bounce != (anticipates ? 0 : tier.reread)) {
+                std::printf("FAIL %s read rebound %d after %d ticks\n", kLevels[level], c.hit,
+                            readAgain - bounce);
+                return __LINE__;
+            }
+        }
+    }
+    // The documented ladder: walls from Medium, the net side from Hard, the
+    // cap only at Godlike; each tier reacts at least as fast as the one below.
+    CHECK(kCpuTiers[1].unread & Physics::kHitWalls);
+    CHECK(!(kCpuTiers[2].unread & Physics::kHitWalls) && (kCpuTiers[2].unread & Physics::kHitNetSide));
+    CHECK(kCpuTiers[3].unread == Physics::kHitNetCap && kCpuTiers[4].unread == 0);
+    for (int level = 1; level < kCpuLevelCount; ++level) {
+        CHECK(kCpuTiers[level].reaction < kCpuTiers[level - 1].reaction);
+        CHECK(kCpuTiers[level].reread < kCpuTiers[level - 1].reread);
+        CHECK(kCpuTiers[level].fatigueAfter > kCpuTiers[level - 1].fatigueAfter);
+    }
+    return 0;
+}
+
+// Whether the right-hand CPU leaves the ground before its first touch.
+bool jumpsForFirstBall(const shots::Shot& shot, PlayerConfig config) {
+    GameOptions options;
+    options.players[kSideRight] = config;
+    Game game;
+    game.configure(options, 7919u);
+    game.startMatch(false);
+    game.match().setState(shot.state);
+    for (int step = 0; step < 400 && !game.match().getBallDown(); ++step) {
+        game.step();
+        if (game.match().touches(kSideRight)) return false;
+        if (game.match().blobJump(kSideRight)) return true;
+    }
+    return false;
+}
+
+int testCommitment() {
+    // A high, slow lob into the open court and a flat drive at the back wall.
+    shots::Shot lob, drive;
+    CHECK(shots::synthetic(fx_from_int(240), fx_from_int(280),
+                           {fx_from_int(4), fx_from_int(-12)}, lob));
+    CHECK(shots::synthetic(fx_from_int(340), fx_from_int(250),
+                           {fx_from_int(21) / 2, fx_from_int(-8)}, drive));
+    CHECK(lob.kind[shots::kDirect] && drive.kind[shots::kWall]);
+    for (int style = 0; style < kCpuStyleCount; ++style) {
+        // Very Easy receives from the ground, whatever comes.
+        CHECK(!jumpsForFirstBall(lob, cpu(style, 0)));
+        CHECK(!jumpsForFirstBall(drive, cpu(style, 0)));
+        // Easy jumps for the obvious ball only.
+        CHECK(jumpsForFirstBall(lob, cpu(style, 1)));
+        CHECK(!jumpsForFirstBall(drive, cpu(style, 1)));
+    }
+    // From Medium up the Defense style meets both in the air.
+    for (int level = 2; level < kCpuLevelCount; ++level) {
+        CHECK(jumpsForFirstBall(lob, cpu(0, level)));
+        CHECK(jumpsForFirstBall(drive, cpu(0, level)));
+    }
+    return 0;
+}
+
+int testRecordedShots() {
+    // The same human shots against every tier, style and seat.
+    static shots::Shot recorded[256];
+    int count = 0, kinds[shots::kKinds] = {};
+    std::FILE* file = std::fopen("tests/data/recorded_shots.txt", "r");
+    CHECK(file != nullptr);
+    char line[512];
+    while (count < 256 && std::fgets(line, sizeof line, file)) {
+        if (!shots::parse(line, recorded[count])) continue;
+        for (int k = 0; k < shots::kKinds; ++k) kinds[k] += recorded[count].kind[k];
+        ++count;
+    }
+    std::fclose(file);
+    CHECK(count == 179);
+    CHECK(kinds[shots::kWall] == 133 && kinds[shots::kDirect] == 41);
+    CHECK(kinds[shots::kNet] == 7 && kinds[shots::kShort] == 4);
+
+    for (int style = 0; style < kCpuStyleCount; ++style) {
+        int touched[kCpuLevelCount][2] = {}, returned[kCpuLevelCount][2] = {};
+        int direct[kCpuLevelCount] = {}, wall[kCpuLevelCount] = {};
+        for (int level = 0; level < kCpuLevelCount; ++level) {
+            for (int seat = 0; seat < 2; ++seat) {
+                for (int i = 0; i < count; ++i) {
+                    const shots::Outcome out =
+                        shots::play(recorded[i], cpu(style, level), Side(seat), 7919u);
+                    touched[level][seat] += out.touched;
+                    returned[level][seat] += out.returned;
+                    if (seat == kSideRight) {
+                        direct[level] += out.returned && recorded[i].kind[shots::kDirect];
+                        wall[level] += out.returned && recorded[i].kind[shots::kWall];
+                    }
+                }
+            }
+        }
+        std::printf("  %-9s recorded shots returned (right/left of %d):", kStyles[style], count);
+        for (int level = 0; level < kCpuLevelCount; ++level)
+            std::printf(" %d/%d", returned[level][1], returned[level][0]);
+        std::printf("\n");
+        for (int seat = 0; seat < 2; ++seat) {
+            // Very Easy loses most of these balls; Godlike loses almost none.
+            CHECK(returned[0][seat] * 100 <= count * 50);
+            CHECK(returned[4][seat] * 100 >= count * 96);
+            // Each step up the ladder is one a player can feel.
+            CHECK((returned[1][seat] - returned[0][seat]) * 100 >= count * 20);
+            CHECK((returned[2][seat] - returned[1][seat]) * 100 >= count * 10);
+            CHECK(returned[3][seat] > returned[2][seat]);
+            CHECK(returned[4][seat] >= returned[3][seat] - 1);
+            // Unlike the old Casual, Easy and Medium leave openings.
+            CHECK(returned[1][seat] * 100 <= count * 85);
+            CHECK(returned[2][seat] * 100 <= count * 98);
+            for (int level = 0; level < kCpuLevelCount; ++level)
+                CHECK(touched[level][seat] >= returned[level][seat]);
+        }
+        // Seats agree (the shots are mirrored exactly).
+        for (int level = 0; level < kCpuLevelCount; ++level) {
+            const int gap = returned[level][0] - returned[level][1];
+            CHECK(gap * 100 <= count * 4 && -gap * 100 <= count * 4);
+        }
+        // Easy returns the straightforward balls; its trouble is the wall.
+        CHECK(direct[1] * 100 >= kinds[shots::kDirect] * 90);
+        CHECK(wall[1] * 100 <= kinds[shots::kWall] * 80);
+        CHECK(wall[2] * 100 >= kinds[shots::kWall] * 85);
+    }
+    return 0;
+}
+
+int testCpuMatchTermination() {
+    // Every tier against itself and against every other tier, with the
+    // styles rotated through both seats.
+    int matches = 0;
+    for (int a = 0; a < kCpuLevelCount; ++a) {
+        for (int b = 0; b < kCpuLevelCount; ++b) {
+            const int styleA = (a + b) % kCpuStyleCount, styleB = (a + 2 * b + 1) % kCpuStyleCount;
+            const MatchResult r = runCpuMatch(cpu(styleA, a), cpu(styleB, b), (a * 5 + b + 1) * 7919u);
+            if (!r.finished) {
+                std::printf("FAIL %s %s vs %s %s did not finish (%d-%d)\n", kLevels[a],
+                            kStyles[styleA], kLevels[b], kStyles[styleB], r.score[0], r.score[1]);
+                return __LINE__;
+            }
+            CHECK(r.points >= 15);
+            ++matches;
+        }
+    }
+    // Same tier and style on both sides: the longest rallies there are.
+    for (int style = 0; style < kCpuStyleCount; ++style) {
+        const MatchResult r = runCpuMatch(cpu(style, 4), cpu(style, 4), 31337u);
+        CHECK(r.finished);
+        ++matches;
+    }
+    std::printf("PASS cpu termination (%d CPU-vs-CPU matches)\n", matches);
+    return 0;
+}
+
+int testDifficultyOrdering() {
+    // The stronger tier must win in BOTH seat orientations, in every style.
+    for (int style = 0; style < kCpuStyleCount; ++style) {
+        for (int level = 0; level + 1 < kCpuLevelCount; ++level) {
+            int wins[2] = {}, strong = 0, weak = 0;
+            for (int seat = 0; seat < 2; ++seat) {
+                for (std::uint32_t seed = 1; seed <= 3; ++seed) {
+                    const PlayerConfig a = cpu(style, level + 1), b = cpu(style, level);
+                    const MatchResult r = seat == 0 ? runCpuMatch(a, b, seed * 104729u)
+                                                    : runCpuMatch(b, a, seed * 104729u);
+                    CHECK(r.finished);
+                    wins[seat] += r.score[seat] > r.score[1 - seat];
+                    strong += r.score[seat];
+                    weak += r.score[1 - seat];
+                }
+            }
+            std::printf("  ordering %-9s %-9s > %-9s: won %d/3 left, %d/3 right, points %d-%d\n",
+                        kStyles[style], kLevels[level + 1], kLevels[level], wins[0], wins[1],
+                        strong, weak);
+            CHECK(wins[0] >= 2 && wins[1] >= 2);
+            CHECK(strong > weak);
+        }
+    }
+    return 0;
+}
+
+int testStrongerTiersRallyLonger() {
+    // Touches per point grow with the tier in a mirror match.
+    double previous = 0;
+    for (int level : {0, 2, 4}) {
+        int touches = 0, points = 0;
+        for (std::uint32_t seed = 1; seed <= 2; ++seed) {
+            const MatchResult r = runCpuMatch(cpu(0, level), cpu(0, level), seed * 31337u);
+            CHECK(r.finished);
+            touches += r.touches;
+            points += r.points;
+        }
+        const double rate = double(touches) / points;
+        std::printf("  %s defense mirror: %.1f touches per point\n", kLevels[level], rate);
+        CHECK(rate > 2 * previous);
+        previous = rate;
+    }
+    return 0;
+}
+
+int testStylesPlaceDifferently() {
+    // Where the ball comes down when nobody plays it: Defense drives it to
+    // the back wall, Placement drops it short far more often than Attack.
+    int shortShare[kCpuStyleCount] = {}, bankedShare[kCpuStyleCount] = {};
+    for (int style = 0; style < kCpuStyleCount; ++style) {
+        int balls = 0, shortBalls = 0, banked = 0;
+        for (std::uint32_t seed = 1; seed <= 2; ++seed) {
+            const MatchResult r = runCpuMatch(cpu(style, 3), cpu(0, 3), seed * 15485863u);
+            CHECK(r.finished);
+            balls += r.balls;
+            shortBalls += r.shortBalls;
+            banked += r.banked;
+        }
+        CHECK(balls >= 100);
+        shortShare[style] = 100 * shortBalls / balls;
+        bankedShare[style] = 100 * banked / balls;
+        std::printf("  hard %-9s: %d balls over, %d%% short, %d%% off the back wall\n",
+                    kStyles[style], balls, shortShare[style], bankedShare[style]);
+    }
+    CHECK(bankedShare[0] >= 70 && shortShare[0] <= 5);
+    CHECK(shortShare[2] >= shortShare[1] + 15);
+    CHECK(bankedShare[1] >= bankedShare[2] + 15);
+    CHECK(bankedShare[2] >= 10);
+    return 0;
+}
+
+int testCpuServesAndReturns() {
+    // A CPU side must actually serve: from the initial floating serve, the
+    // left CPU (serving by the ball-side convention) must hit the ball
+    // within a bounded time, starting the rally.
+    for (int style = 0; style < kCpuStyleCount; ++style) {
+        for (int level = 0; level < kCpuLevelCount; ++level) {
+            Match m;
+            m.reset(Ruleset::kDefault, 15);
+            CpuBot left;
+            left.init(kSideLeft, CpuStyle(style), CpuLevel(level), 1234u);
+            bool rallyStarted = false;
+            for (int i = 0; i < 3000 && !rallyStarted; ++i) {
+                PhysState world = m.physics().state();
+                Input li = left.update(kSideLeft, world, m.touches(kSideLeft),
+                                       m.touches(kSideRight), m.servingPlayer(),
+                                       m.getBallActive(), !m.getBallDown());
+                m.step(li, Input{});
+                m.clearOutEvents();
+                if (m.getBallActive()) rallyStarted = true;
+            }
+            CHECK(rallyStarted);
+            CHECK(m.touches(kSideLeft) >= 1);
+        }
+    }
+    return 0;
+}
+
+int testSinglePlayerServeReturns() {
+    // Repeat the same jump serves against the right-side CPU at each tier.
+    // The human input stops after the serve, so the first return is isolated.
+    int aces[kCpuLevelCount] = {};
+    int returns[kCpuLevelCount] = {};
+    for (int level = 0; level < kCpuLevelCount; ++level) {
+        GameOptions options;
+        options.players[1] = cpu(0, level);
+        for (std::uint32_t seed = 1; seed <= 8; ++seed) {
+            for (int approach = 1; approach <= 12; ++approach) {
+                Game game;
+                game.configure(options, seed * 7919u);
+                game.startMatch(false);
+                for (int step = 0; step < 450; ++step) {
+                    game.setHumanInput(kSideLeft,
+                                       Input{step < approach, false, step >= 30 && step < 60});
+                    game.step();
+                    const Match& match = game.match();
+                    if (match.touches(kSideRight) != 0) {
+                        ++returns[level];
+                        break;
+                    }
+                    if (match.score(kSideLeft) != 0) {
+                        ++aces[level];
+                        break;
+                    }
+                    if (match.score(kSideRight) != 0) break;
+                }
+            }
+        }
+    }
+    std::printf("  single-player jump-serve aces (CPU contacts) of 96:");
+    for (int level = 0; level < kCpuLevelCount; ++level)
+        std::printf(" %s %d (%d)", kLevels[level], aces[level], returns[level]);
+    std::printf("\n");
+    CHECK(aces[0] >= 16 && returns[0] >= 8);
+    CHECK(aces[0] > aces[1] && aces[1] >= aces[2] && aces[2] >= aces[3] && aces[3] >= aces[4]);
+    for (int level = 1; level < kCpuLevelCount; ++level) CHECK(returns[level] >= 60);
+    return 0;
+}
+
+int testPlayerCanWinOnVeryEasy() {
+    // A short step left followed by a jump is enough to score repeatedly.
+    // Play a full default-length match through the human input path.
+    GameOptions options;
+    options.players[kSideRight] = cpu(0, 0);
+    for (std::uint32_t seed : {7919u, 15838u, 23757u}) {
+        Game game;
+        game.configure(options, seed);
+        game.startMatch(false);
+        const Match& match = game.match();
+        for (int step = 0; step < 10000 && match.winningPlayer() == kSideNone; ++step) {
+            const bool serve = match.phase() == RoundPhase::kFloatingServe &&
+                               match.servingPlayer() != kSideRight;
+            game.setHumanInput(kSideLeft, {step < 3, false, serve && step >= 30});
+            game.step();
+        }
+        CHECK(match.winningPlayer() == kSideLeft);
+    }
+    return 0;
+}
+
+int testPlayerSetup() {
+    // Every style waits out the opening pause, then serves, at any speed.
+    for (int rate : {30, 75, 120}) {
+        for (int style = 0; style < kCpuStyleCount; ++style) {
+            Game game;
+            GameOptions options;
+            options.rate = rate;
+            options.players[0] = cpu(style, style == 0 ? 4 : 0);
+            options.players[1].cpu = false;
+            game.configure(options, 23);
+            game.startMatch(false);
+            for (int i = 0; i < (rate*3+1)/2; ++i) {
+                game.setHumanInput(kSideRight, Input{false,true,false});
+                game.step();
+            }
+            CHECK(game.match().physics().blobPosition(kSideLeft).x == fx_from_int(200));
+            CHECK(game.match().physics().blobPosition(kSideRight).x == fx_from_int(800));
+            for (int i = 0; i < 180 && !game.match().getBallActive(); ++i) game.step();
+            CHECK(game.match().getBallActive());
+        }
+    }
+    return 0;
+}
+
+int testServeDelayAfterBallReset() {
+    for (int rate : {30, 75, 120}) {
+        for (auto rule : {Ruleset::kDefault, Ruleset::kJumpingJack}) {
+            for (bool isCpu : {false, true}) {
+                GameOptions options;
+                options.rate = rate;
+                options.rules = rule;
+                options.players[kSideRight] = {isCpu, CpuStyle::kDefense, CpuLevel::kGodlike};
+                Game game;
+                game.configure(options, 23);
+                game.startMatch(false);
+                Match& match = game.match();
+                auto state = match.getState();
+                for (int i = 0; i < 2 * rate; ++i) game.step();
+
+                // Put the ball at the end of its dead-ball settling and let
+                // the server land so the real reset event starts the delay.
+                state.logic.servingPlayer = kSideRight;
+                state.logic.isBallValid = false;
+                state.world.ballPos = {fx_from_int(120), fx_from_int(445)};
+                if (isCpu) state.world.blobPos[kSideRight].x += fx_from_int(27);
+                state.world.blobPos[kSideRight].y = kGroundPlaneHeight - kFxOne;
+                state.world.blobVel[kSideRight].y = kFxOne;
+                match.setState(state);
+                game.step();
+                CHECK(match.phase() == RoundPhase::kFloatingServe);
+                CHECK(match.physics().ballPosition().x == kServeRightX);
+
+                game.setHumanInput(kSideRight, {false, false, true});
+                if (isCpu) {
+                    const fx_t startX = match.physics().blobPosition(kSideRight).x;
+                    const int delay = (rate + 1) / 2;
+                    for (int i = 0; i < delay; ++i) {
+                        if (i == delay / 2) {
+                            game.pause();
+                            for (int j = 0; j < rate; ++j) game.step();
+                            game.unpause();
+                        }
+                        game.step();
+                        CHECK(match.physics().blobPosition(kSideRight).x == startX);
+                        CHECK(!match.blobJump(kSideRight));
+                        CHECK(match.phase() == RoundPhase::kFloatingServe);
+                    }
+                    game.step();
+                    CHECK(match.physics().blobPosition(kSideRight).x < startX);
+                } else {
+                    // A human may serve on the very tick the ball resets.
+                    game.step();
+                }
+                if (isCpu && rule == Ruleset::kDefault) {
+                    for (int i = 0; i < 10 && !match.blobJump(kSideRight); ++i) game.step();
+                }
+                CHECK(match.blobJump(kSideRight));
+            }
+        }
+    }
+    return 0;
+}
+
+} // namespace
+
+int test_cpu() {
+    int rc = 0;
+    rc |= testMirroredView();
+    rc |= testPlayerSetup();
+    rc |= testServeDelayAfterBallReset();
+    rc |= testLateReaction();
+    rc |= testReboundReading();
+    rc |= testSeatSymmetry();
+    rc |= testCommitment();
+    rc |= testRecordedShots();
+    rc |= testCpuMatchTermination();
+    rc |= testDifficultyOrdering();
+    rc |= testStrongerTiersRallyLonger();
+    rc |= testStylesPlaceDifferently();
+    rc |= testCpuServesAndReturns();
+    rc |= testSinglePlayerServeReturns();
+    rc |= testPlayerCanWinOnVeryEasy();
+    if (rc == 0) std::puts("PASS cpu tests");
+    return rc;
+}
