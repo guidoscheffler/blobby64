@@ -47,8 +47,10 @@ $(VERSION_HEADER): FORCE
 	@printf '#define BLOBBY64_BUILD_VERSION "%s"\n' '$(BUILD_VERSION)' > $@.tmp
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 $(BUILD_DIR)/src/platform/build_version.o: $(VERSION_HEADER)
-C_FILES := $(shell find src -name '*.c')
-CPP_FILES := $(shell find src -name '*.cpp')
+# Sorted: find returns directory order, which differs between machines and
+# would change the link order and with it the ROM layout.
+C_FILES := $(sort $(shell find src -name '*.c'))
+CPP_FILES := $(sort $(shell find src -name '*.cpp'))
 OBJS := $(addprefix $(BUILD_DIR)/,$(C_FILES:.c=.o) $(CPP_FILES:.cpp=.o))
 CORE_CPP := $(shell find src/game -name '*.cpp')
 # reference_test.cpp includes the verbatim upstream headers (GNU extensions in

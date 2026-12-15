@@ -107,6 +107,8 @@ private:
     int mMusicStep = 0;
     int mMusicCountdown = 0;
     float mPluck[256]{};
+    static constexpr int kSineSize = 1024; // power of two
+    float mSine[kSineSize]{};
 
     void render(short* buffer, size_t numsamples) noexcept;
     static int pickVoice(Voice* voices, int count) noexcept;

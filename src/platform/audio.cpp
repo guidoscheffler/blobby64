@@ -48,6 +48,7 @@ void AudioSystem::init() noexcept {
         float t = i * (kTwoPi / 256);
         mPluck[i] = 0.80f*sinf(t) + 0.15f*sinf(2*t) + 0.05f*sinf(3*t);
     }
+    for (int i = 0; i < kSineSize; ++i) mSine[i] = sinf(i * (kTwoPi / kSineSize));
     mMusicCountdown = mMusicStep = 0;
     audio_init(kSampleRate, AUDIO_DEFAULT_LATENCY);
 
@@ -176,7 +177,9 @@ void AudioSystem::render(short* buffer, size_t numsamples) noexcept {
             switch (v.wave) {
                 case 5: // seabird
                 case 0: // sine
-                    s = sinf(v.phase * kTwoPi);
+                    // Table lookup: sinf() per sample and voice costs more
+                    // CPU time than the buffer lasts once effects overlap.
+                    s = mSine[static_cast<int>(v.phase * kSineSize) & (kSineSize - 1)];
                     break;
                 case 1: // square-ish
                     s = v.phase < 0.5f ? 0.7f : -0.7f;
