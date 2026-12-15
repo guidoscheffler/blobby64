@@ -1003,16 +1003,18 @@ void drawCredits(const App& app) {
         debugf("CREDITS OVERFLOW page=%d shown=%d of %d\n", app.creditsPage + 1,
                shown.utf8_text_advance, int(strlen(page.body)));
     }
+    // Scroll bar right of the text: the thumb shows the page's place in the set.
+    constexpr int kBarX = 297, kBarY = 44, kBarW = 4, kBarH = 160;
+    constexpr int kThumbH = kBarH / kCreditsPageCount;
+    rect(kBarX, kBarY, kBarW, kBarH, ocean);
+    rect(kBarX, kBarY + app.creditsPage * (kBarH - kThumbH) / (kCreditsPageCount - 1),
+         kBarW, kThumbH, mint);
     rdpq_textparms_t footer = {};
     footer.style_id = 1;
-    rdpq_text_printf(&footer, kFont, 24, 217, "%d/%d", app.creditsPage + 1, kCreditsPageCount);
+    rdpq_text_print(&footer, kFont, 24, 217, kBuildVersion);
     footer.width = 269;
     footer.align = ALIGN_RIGHT;
-    rdpq_text_print(&footer, kFont, 24, 217, app.creditsPage == 0 ? "A: NEXT   B: BACK" : "<  >   B: BACK");
-    if (app.creditsPage == 0) {
-        footer.align = ALIGN_CENTER;
-        rdpq_text_print(&footer, kFont, 24, 217, kBuildVersion);
-    }
+    rdpq_text_print(&footer, kFont, 24, 217, "B: BACK");
 }
 
 void settingRow(int y, bool selected, const char* label, const char* value) {

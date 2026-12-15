@@ -22,7 +22,7 @@ function expect(marker) {
 }
 // White body glyphs inside the panel, in game-screen coordinates. Text must
 // stay clear of the panel border on every side.
-function checkPage(name) {
+function checkPage(name, page) {
   ares.wait(0.2);
   if (ares.log().includes("CREDITS OVERFLOW")) throw new Error(name + ": text is cut off: " + ares.log());
   const shot = ares.screenshot();
@@ -45,17 +45,28 @@ function checkPage(name) {
   if (minX < 20 * scale || maxX >= 298 * scale || maxY >= 208) {
     throw new Error(`${name}: text leaves the panel: x ${minX / scale}..${maxX / scale}, bottom ${maxY}`);
   }
+  // Scroll bar at x 297..300, y 44..203: the mint thumb sits at this page's
+  // slot and nowhere else on the track.
+  const thumbH = Math.floor(160 / 6);
+  for (let slot = 1; slot <= 6; ++slot) {
+    const y = 44 + Math.floor((slot - 1) * (160 - thumbH) / 5) + (slot === 1 ? 3 : slot === 6 ? thumbH - 4 : thumbH >> 1);
+    const i = (y * shot.width + Math.floor(299 * scale)) * 4;
+    const mint = pixels[i] < 120 && pixels[i + 1] > 180 && pixels[i + 2] > 160;
+    if (mint !== (slot === page)) {
+      throw new Error(`${name}: scroll bar thumb ${mint ? "shown" : "missing"} at slot ${slot}`);
+    }
+  }
 }
 
 expect("BLOBBY64 READY");
 ares.wait(0.5);
 press("Down", "Down", "A");
 expect("STATE CREDITS page=1/6");
-checkPage("credits1");
+checkPage("credits1", 1);
 for (let page = 2; page <= 6; ++page) {
   press(page % 2 ? "Right" : "A");
   expect(`STATE CREDITS page=${page}/6`);
-  checkPage("credits" + page);
+  checkPage("credits" + page, page);
 }
 press("Left");
 expect("STATE CREDITS page=5/6");
