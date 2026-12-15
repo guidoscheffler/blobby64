@@ -81,7 +81,8 @@ An idle title screen starts an attract-mode match.
 Every tab also has **Reset to Defaults**. Settings are saved when you leave
 Options with B, and player setup when you leave the Players screen. Wait for
 the menu to return before powering off. Scores and matches in progress are not
-saved. The pause menu offers the Appearance and Audio tabs during a match.
+saved. The pause menu opens the same options during a match; Points, Rules and
+Game Speed stay locked until the next match.
 
 ### Rules
 

@@ -54,17 +54,17 @@ ares.wait(.6);
 if(ares.log().includes("STATE SERVE")) throw new Error("Countdown ran during pause");
 press("Down","A");
 capture("confirm-restart");
-press("B","Down","A");
+press("B","Down","A"); // OPTIONS opens on Gameplay, below the locked rows.
+expect("STATE GAMEPLAY");
+press("Up","Right"); // Speed locked during the match.
+capture("paused-gameplay-options");
+press("R");
+expect("STATE APPEARANCE");
+press("R");
 expect("STATE AUDIO");
 press("B");
 expect("STATE PAUSED OPTIONS CLOSED");
-press("Down","Down","Down","A");
-expect("STATE APPEARANCE");
-press("L"); // From Appearance to Gameplay while paused.
-expect("STATE GAMEPLAY");
-press("Right"); // Target locked during the match.
-capture("paused-gameplay-options");
-press("B","B");
+press("B");
 expect("STATE RESUMED");
 expect("STATE SERVE P1");
 const quiet=capture("messages-hidden");
@@ -91,9 +91,9 @@ function hasTouchIndicators(shot) {
   return dark > 20 * scale;
 }
 if (hasTouchIndicators(quiet)) throw new Error("Touch indicators are visible with the setting off");
-press("Start","Down","Down","Down","A","L","Down","Down","Down","Right","Down","Right","B");
+press("Start","Down","Down","A","Right","Down","Right","B"); // Messages and indicators back on.
 ares.clearLog();
-press("Down","A","A");
+press("Up","A","A"); // The cursor returned to OPTIONS; Restart is one up.
 expect("MATCH RESTART");
 expect("STATE SERVE P1");
 const visible = capture("messages-visible");

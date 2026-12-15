@@ -17,7 +17,7 @@
   `./dev rules-lab` prints the table for all ten rules.
 - Run `./dev check` for those tests plus the ROM scripts. The polish script
   uses the analog stick, changes the mixer, cold-boots, pauses during READY,
-  visits both pause submenus, confirms restart and checks GO pixels with
+  visits the pause options, confirms restart and checks GO pixels with
   messages disabled and enabled. Blitz checks the match summary and rematch.
 - Inspect `build/test-results/` at 4:3. The ares renderer emits 640×240
   images with doubled horizontal samples. Test cartridges are isolated.

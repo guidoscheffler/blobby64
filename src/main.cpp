@@ -662,7 +662,7 @@ void handleOptions(App& app, InputSystem& input) {
             app.fromPause = false;
             app.game.setBlood(o.blood);
             app.screen = Screen::kGame;
-            app.pauseItem = 0;
+            app.pauseItem = 2; // return to the OPTIONS row, like the title does
             debugf("STATE PAUSED OPTIONS CLOSED\n");
             input.clearEdges();
         } else {
@@ -759,7 +759,7 @@ void handleGame(App& app, InputSystem& input) {
         app.game.setHumanInput(kSideLeft,{});
         app.game.setHumanInput(kSideRight,{});
         int& row=app.pauseItem;
-        int rows=app.disconnectPause ? 3 : sub ? 6 : 5;
+        int rows=app.disconnectPause ? 3 : sub ? 5 : 4;
         if(app.confirmPause) {
             if(pad.pressedB) app.confirmPause=false;
             if(pad.pressedA) {
@@ -778,7 +778,7 @@ void handleGame(App& app, InputSystem& input) {
         if(pad.pressedA) {
             if(row==rows-1) { app.confirmPause=true; return; }
             if(!row) resume=true;
-            else if(app.disconnectPause || row==4) {
+            else if(app.disconnectPause || row==3) {
                 resume=true;
                 for(int i=0;i<2;++i) if(ports[i]>=0) {
                     bool absent=!input.pad(ports[i]).connected;
@@ -794,8 +794,11 @@ void handleGame(App& app, InputSystem& input) {
             } else if(row==1) app.confirmPause=true;
             else {
                 app.fromPause=true;
-                app.optionsTab = row == 2 ? OptionsTab::kAudio : OptionsTab::kAppearance;
+                // Same tabs as the title menu. The match settings at the top
+                // of Gameplay are locked here, so start below them.
+                app.optionsTab = OptionsTab::kGameplay;
                 app.optionsItem = 1;
+                while(needsTitle(kOptionsPages[0].items[app.optionsItem])) ++app.optionsItem;
                 app.screen = Screen::kOptions;
                 debugf("STATE %s\n", kOptionsPages[int(app.optionsTab)].name);
             }
@@ -942,15 +945,14 @@ void drawHud(App& app) {
         menuRow(158,app.pauseItem==2,"QUIT TO TITLE");
     } else if(app.game.isPaused()) {
         bool sub=app.replaced[0]||app.replaced[1];
-        panel(58,36,204,sub ? 176:154);
+        panel(58,36,204,sub ? 154:131);
         textCentered(51,"GAME PAUSED");
         textCentered(66,"%s  /  TO %d",rules[app.opts.rules].name,m.getScoreToWin());
         menuRow(86,app.pauseItem==0,"RESUME");
         menuRow(109,app.pauseItem==1,"RESTART MATCH");
-        menuRow(132,app.pauseItem==2,"AUDIO");
-        menuRow(155,app.pauseItem==3,"APPEARANCE");
-        if(sub) menuRow(178,app.pauseItem==4,"RECLAIM SIDE");
-        menuRow(sub ? 201:178,app.pauseItem==(sub ? 5:4),"QUIT TO TITLE");
+        menuRow(132,app.pauseItem==2,"OPTIONS");
+        if(sub) menuRow(155,app.pauseItem==3,"RECLAIM SIDE");
+        menuRow(sub ? 178:155,app.pauseItem==(sub ? 4:3),"QUIT TO TITLE");
         textCentered(227,"START / B   RESUME");
     } else if(app.countdown>0) {
         int grow=int(8*fmaxf(0,(app.countdown-kReadyDuration+kReadyGrowDuration)/
