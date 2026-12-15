@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Guido Scheffler (Blobby 64, a port of Blobby Volley 2)
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 ARG ARES_REF=imgui
 ARG BUILD_JOBS=8
 ENV DEBIAN_FRONTEND=noninteractive
@@ -20,7 +20,10 @@ RUN sed -i 's|string result = userinfo->pw_dir;|string result = userinfo ? useri
     /opt/upstream/ares-64/nall/nall/path.cpp \
     && grep -q 'userinfo ? userinfo->pw_dir' /opt/upstream/ares-64/nall/nall/path.cpp
 WORKDIR /opt/upstream/ares-64
-RUN cmake --preset linux-headless -DENABLE_CCACHE=OFF \
+# ARES_BUILD_LOCAL=OFF drops -march=native, so the image does not depend on the
+# CPU it was built on. GCC 15 also rejects -march=native on Apple Silicon
+# ("no support for 'sme' without 'sve2'").
+RUN cmake --preset linux-headless -DENABLE_CCACHE=OFF -DARES_BUILD_LOCAL=OFF \
     && cmake --build build_headless --target ares-test -j"$BUILD_JOBS" \
     && mkdir -p /opt/ares-test \
     && cp build_headless/test-runner/ares-test /opt/ares-test/ \

@@ -1,6 +1,6 @@
 # Blobby 64 toolchain lock
 
-Resolved and verified by `./dev versions` on 2026-12-11 (Apple Silicon macOS,
+Resolved and verified by `./dev versions` on 2026-12-16 (Apple Silicon macOS,
 Docker Desktop arm64). The same full SHAs are the defaults in `compose.yaml`, so a plain `./dev setup`
 builds them; the toolchain checksums are in `docker/builder.Dockerfile`. Do not
 update one ref without re-running `./dev test`, `./dev build` and `./dev check`.
@@ -8,9 +8,11 @@ update one ref without re-running `./dev test`, `./dev build` and `./dev check`.
 | Component | Repo | Requested ref | Resolved full SHA |
 | --- | --- | --- | --- |
 | Toolchain (gcc-toolchain-mips64) | n64brew/libdragon release `toolchain-continuous-prerelease` | tag | asset SHA-256 (arm64) `eef4c87b9980e427fb46a99a0886e2bf38fe84fe84a3b8230985fedc89e391ef` |
-| Libdragon (SDK) | https://github.com/n64brew/libdragon.git | `preview` | `f26e1c16145e4d6ad7e391e1306513d684083c02` |
-| Tiny3D | https://github.com/HailToDodongo/tiny3d.git | `main` | `2f509c470d7c031cd0f433fbe76806372432acf8` |
+| Libdragon (SDK) | https://github.com/n64brew/libdragon.git | `preview` | `69b2092cd429fdd4184dd3c9a7caf8a12a99ec1b` |
+| Tiny3D | https://github.com/HailToDodongo/tiny3d.git | `main` | `a01244a554dbc52f044dbb27db94cd02ddbae561` |
 | ares-64 (emulator/test runner) | https://github.com/HailToDodongo/ares-64.git | `imgui` | `b4ead632f6a983d2e86546a6bba2b7a5c2ccb6c0` |
+
+Container base image: `ubuntu:26.04` (GCC 15.2) for both images.
 
 Platforms: builder `linux/arm64`, tester `linux/arm64` (both native; no
 emulation needed on Apple Silicon).

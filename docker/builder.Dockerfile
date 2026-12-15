@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Guido Scheffler (Blobby 64, a port of Blobby Volley 2)
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 ARG TARGETARCH
 ARG BUILD_JOBS=8
 ARG LIBDRAGON_REF=preview

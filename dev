@@ -38,7 +38,8 @@ EOF
 }
 case "${1:-help}" in
   help|-h|--help) usage ;;
-  setup) docker compose build builder tester ;;
+  # One image at a time, so the two parallel compiles do not compete for memory.
+  setup) docker compose build builder; docker compose build tester ;;
   setup-builder) docker compose build builder ;;
   setup-tester) docker compose build tester ;;
   build) run builder make -f Makefile.n64 all ;;

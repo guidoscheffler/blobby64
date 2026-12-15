@@ -11,8 +11,8 @@ services:
       context: .
       dockerfile: docker/builder.Dockerfile
       args:
-        LIBDRAGON_REF: ${LIBDRAGON_REF:-f26e1c16145e4d6ad7e391e1306513d684083c02}
-        TINY3D_REF: ${TINY3D_REF:-2f509c470d7c031cd0f433fbe76806372432acf8}
+        LIBDRAGON_REF: ${LIBDRAGON_REF:-69b2092cd429fdd4184dd3c9a7caf8a12a99ec1b}
+        TINY3D_REF: ${TINY3D_REF:-a01244a554dbc52f044dbb27db94cd02ddbae561}
         TOOLCHAIN_TAG: ${TOOLCHAIN_TAG:-toolchain-continuous-prerelease}
         TOOLCHAIN_SHA256: ${TOOLCHAIN_SHA256:-}
         BUILD_JOBS: ${BUILD_JOBS:-8}

@@ -29,10 +29,10 @@ env:
 jobs:
   release:
     # Native arm64, the platform the pins were tested on.
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build the containers
         run: ./dev setup
