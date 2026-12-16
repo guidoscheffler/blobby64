@@ -67,7 +67,13 @@ void AudioSystem::pump() noexcept {
     // Refill every free buffer, not just one. A buffer holds about 20 ms, so
     // one per frame leaves no margin at 50 Hz: each late frame drains the
     // queue for good until the AI runs dry and crackles.
-    for (int n = audio_get_num_buffers(); n > 0 && audio_can_write(); --n) {
+    // The exception is a buffer that only becomes free while this call is
+    // rendering: it waits for the next frame, so that one frame does not pay
+    // for two buffers of synthesis, unless less than half the queue is filled.
+    const int total = audio_get_num_buffers();
+    int freeOnEntry = total - audio_get_queued_buffers();
+    for (int n = total; n > 0 && audio_can_write(); --n, --freeOnEntry) {
+        if (freeOnEntry <= 0 && 2*audio_get_queued_buffers() >= total) break;
         short* buffer = audio_write_begin();
         render(buffer, audio_get_buffer_length());
         audio_write_end();
@@ -118,94 +124,208 @@ void AudioSystem::musicStep() noexcept {
     mMusicCountdown = (kSampleRate * 60 + 80) / (playing ? (stadium ? 208:168):160);
 }
 
-void AudioSystem::render(short* buffer, size_t numsamples) noexcept {
-    const float vol = mMute ? 0.0f : mVolume;
-    const float dt = 1.0f / static_cast<float>(kSampleRate);
-    for (size_t i = 0; i < numsamples; ++i) {
-        if (!mMusicCountdown) musicStep();
-        --mMusicCountdown;
-        if(fanfare>=0) {
-            constexpr int spacing=kSampleRate/5;
-            if(fanfare%spacing==0) {
-                constexpr float notes[]={523,659,784,1047,784,988,1047};
-                float f=notes[fanfare/spacing];
-                startVoice(mVoices[pickVoice(mVoices,kMaxVoices)],0,f,f,.19f,.01f,
-                    fanfare==6*spacing ? .8f:.19f);
-            }
-            if(++fanfare==7*spacing) fanfare=-1;
+// Ambience for n samples, written over out. Call before the music countdown
+// is advanced: the sea swell follows it.
+void AudioSystem::mixAmbience(float* out, int n) noexcept {
+    constexpr float kCrowdFade = 0.15f / kSampleRate;
+    constexpr float kNoiseScale = 1.0f / 32768.0f;
+    if (!playing || ambientGain <= 0.0f) {
+        // Nothing audible: skip the noise and its filters.
+        for (int i = 0; i < n; ++i) out[i] = 0.0f;
+        if (crowd > 0) crowd = crowd > n*kCrowdFade ? crowd - n*kCrowdFade : 0.0f;
+        return;
+    }
+    if (stadium) {
+        for (int i = 0; i < n; ++i) {
+            noise = noise*1664525u + 1013904223u;
+            const float x = float(noise >> 16)*kNoiseScale - 1;
+            wind += .045f*(x - wind);
+            out[i] = ambientGain*(wind + .14f*x)*(.045f + crowd);
+            if (crowd > 0) crowd -= kCrowdFade;
         }
-        noise=noise*1664525u+1013904223u;
-        float n=float(noise>>16)/32768.f-1;
-        wind+=.045f*(n-wind);
-        sea+=.19f*(n-sea);
-        float swell=mPluck[(mMusicStep*16 + 16-mMusicCountdown/600)&255];
-        float sample=playing ? ambientGain*(stadium ? (wind+.14f*n)*(.045f+crowd) :
-            wind*.022f+sea*(.024f+.017f*swell)) : 0;
-        if(crowd>0) crowd-=dt*.15f;
-        float pan=0;
-        if (mWhistlePos >= 0) {
-            sample += effectsGain*kWhistle[mWhistlePos++] / 160.0f;
-            if (mWhistlePos == int(sizeof(kWhistle))) mWhistlePos = -1;
+        return;
+    }
+    if (crowd > 0) crowd = crowd > n*kCrowdFade ? crowd - n*kCrowdFade : 0.0f;
+    for (int i = 0; i < n;) {
+        // The swell moves one table step per 600 samples of the countdown, so
+        // it is constant over a run and needs one division per run.
+        const int left = mMusicCountdown - i - 1;
+        int run = left % 600 + 1;
+        if (run > n - i) run = n - i;
+        const float swell = mPluck[(mMusicStep*16 + 16 - left/600) & 255];
+        const float windGain = ambientGain*.022f;
+        const float seaGain = ambientGain*(.024f + .017f*swell);
+        for (const int end = i + run; i < end; ++i) {
+            noise = noise*1664525u + 1013904223u;
+            const float x = float(noise >> 16)*kNoiseScale - 1;
+            wind += .045f*(x - wind);
+            sea += .19f*(x - sea);
+            out[i] = wind*windGain + sea*seaGain;
         }
-        for (auto& v : mVoices) {
-            if (!v.active) continue;
-            v.age += dt;
-            float t = v.age;
-            // Envelope: linear attack, linear release.
-            float env;
-            if (t < v.attack) {
-                env = v.attack > 0 ? t / v.attack : 1.0f;
-            } else {
-                float rel = 1.0f - (t - v.attack) / v.decay;
-                env = rel > 0 ? rel : 0.0f;
-            }
-            if (env <= 0.0f) {
+    }
+}
+
+// Add n samples of one voice to out. The envelope and the glide are linear,
+// so each stretch up to the next corner (end of attack, end of glide, end of
+// release) runs with constant per-sample increments.
+void AudioSystem::mixVoice(Voice& v, float* out, int n, float gain) noexcept {
+    while (n > 0) {
+        const int m = v.pos + 1; // The sample about to be rendered, counted from 1.
+        int run = n;
+        float env, envStep;
+        if (m < v.attackN) {
+            if (run > v.attackN - m) run = v.attackN - m;
+            env = m*v.invAttack;
+            envStep = v.invAttack;
+        } else {
+            const int released = m - v.attackN;
+            if (released >= v.decayN) {
                 v.active = false;
-                continue;
+                return;
             }
-            // Frequency glide.
-            float f = v.freq;
-            if (v.freqEnd != v.freq) {
-                float k = t / v.decay;
-                if (k > 1.0f) k = 1.0f;
-                f = v.freq + (v.freqEnd - v.freq) * k;
-            }
-            v.phaseInc = f * dt;
-            v.phase += v.phaseInc;
-            if (v.phase >= 1.0f) v.phase -= static_cast<float>((int)v.phase);
-            float s;
-            switch (v.wave) {
-                case 5: // seabird
-                case 0: // sine
-                    // Table lookup: sinf() per sample and voice costs more
-                    // CPU time than the buffer lasts once effects overlap.
-                    s = mSine[static_cast<int>(v.phase * kSineSize) & (kSineSize - 1)];
-                    break;
-                case 1: // square-ish
-                    s = v.phase < 0.5f ? 0.7f : -0.7f;
-                    break;
-                case 2: // noise
+            if (run > v.decayN - released) run = v.decayN - released;
+            env = 1.0f - released*v.invDecay;
+            envStep = -v.invDecay;
+        }
+        uint32_t inc = v.incEnd;
+        int32_t incStep = 0;
+        if (v.incStep != 0 && m <= v.decayN) {
+            if (run > v.decayN - m + 1) run = v.decayN - m + 1;
+            inc = v.inc + uint32_t(v.incStep*m);
+            incStep = v.incStep;
+        }
+        v.pos += run;
+        n -= run;
+        float* const end = out + run;
+        if (gain <= 0.0f) {
+            // Silent, for example music switched off: only keep time.
+            out = end;
+            continue;
+        }
+        uint32_t phase = v.phase;
+        switch (v.wave) {
+            case 5: // seabird
+            case 0: // sine
+                env *= gain;
+                envStep *= gain;
+                for (; out < end; ++out) {
+                    phase += inc;
+                    inc += incStep;
+                    *out += mSine[phase >> 22]*env; // 1024 entries
+                    env += envStep;
+                }
+                break;
+            case 1: // square-ish
+                env *= 0.7f*gain;
+                envStep *= 0.7f*gain;
+                for (; out < end; ++out) {
+                    phase += inc;
+                    inc += incStep;
+                    *out += phase < 0x80000000u ? env : -env;
+                    env += envStep;
+                }
+                break;
+            case 2: // noise
+                env *= gain;
+                envStep *= gain;
+                for (; out < end; ++out) {
                     v.noiseState ^= v.noiseState << 13;
                     v.noiseState ^= v.noiseState >> 17;
                     v.noiseState ^= v.noiseState << 5;
-                    s = (static_cast<float>(v.noiseState) / 2147483648.0f) - 1.0f;
-                    break;
-                case 4:
-                    s = mPluck[static_cast<int>(v.phase * 256)];
-                    env *= env;
-                    break;
-                default: // triangle
-                    s = 4.0f * fabsf(v.phase - 0.5f) - 1.0f;
-                    if (v.phase < 0.5f) s = -s;
-                    break;
-            }
-            float value=s*env*v.gain*(v.wave==4 ? musicGain:v.wave==5 ? ambientGain:effectsGain);
-            sample+=value;
-            pan+=value*v.pan;
+                    *out += (static_cast<float>(v.noiseState)/2147483648.0f - 1.0f)*env;
+                    env += envStep;
+                }
+                break;
+            case 4: // pluck: squared envelope, so scale it by sqrt(gain)
+                for (; out < end; ++out) {
+                    phase += inc;
+                    inc += incStep;
+                    const float e = env*gain;
+                    *out += mPluck[phase >> 24]*e*e; // 256 entries
+                    env += envStep;
+                }
+                break;
+            default: // triangle
+                env *= gain;
+                envStep *= gain;
+                for (; out < end; ++out) {
+                    phase += inc;
+                    inc += incStep;
+                    const float p = phase*(1.0f/4294967296.0f);
+                    const float s = 4.0f*fabsf(p - 0.5f) - 1.0f;
+                    *out += (p < 0.5f ? -s : s)*env;
+                    env += envStep;
+                }
+                break;
         }
-        auto pcm=[vol](float v) { return short((v>1 ? 1:v< -1 ? -1:v)*32767.f*vol); };
-        buffer[2*i]=pcm(sample-pan);
-        buffer[2*i+1]=pcm(sample+pan);
+        v.phase = phase;
+    }
+}
+
+// Mix in runs that end at the next music step or fanfare note, one source at
+// a time. Looping over the samples of one source keeps its state in registers
+// and its type test outside the loop, which costs far less CPU time than
+// visiting every source for every sample.
+void AudioSystem::render(short* buffer, size_t numsamples) noexcept {
+    const float scale = (mMute ? 0.0f : mVolume)*32767.f;
+    const float pluckRoot = sqrtf(musicGain);
+    constexpr int kFanfareSpacing = kSampleRate/5;
+    for (int left = int(numsamples); left > 0;) {
+        if (!mMusicCountdown) musicStep();
+        int n = left < kBlock ? left : kBlock;
+        if (n > mMusicCountdown) n = mMusicCountdown;
+        if (fanfare >= 0) {
+            const int into = fanfare % kFanfareSpacing;
+            if (into == 0) {
+                constexpr float notes[]={523,659,784,1047,784,988,1047};
+                float f=notes[fanfare/kFanfareSpacing];
+                startVoice(mVoices[pickVoice(mVoices,kMaxVoices)],0,f,f,.19f,.01f,
+                    fanfare==6*kFanfareSpacing ? .8f:.19f);
+            }
+            if (n > kFanfareSpacing - into) n = kFanfareSpacing - into;
+            fanfare += n;
+            if (fanfare == 7*kFanfareSpacing) fanfare = -1;
+        }
+        mixAmbience(mMix, n);
+        mMusicCountdown -= n;
+        if (mWhistlePos >= 0) {
+            const float gain = effectsGain/160.0f;
+            int count = int(sizeof(kWhistle)) - mWhistlePos;
+            if (count > n) count = n;
+            for (int i = 0; i < count; ++i) mMix[i] += gain*kWhistle[mWhistlePos + i];
+            mWhistlePos += count;
+            if (mWhistlePos == int(sizeof(kWhistle))) mWhistlePos = -1;
+        }
+        bool panned = false;
+        for (auto& v : mVoices) {
+            if (!v.active) continue;
+            const float gain = v.wave==4 ? v.gainRoot*pluckRoot :
+                v.gain*(v.wave==5 ? ambientGain : effectsGain);
+            if (v.pan == 0.0f) {
+                mixVoice(v, mMix, n, gain);
+                continue;
+            }
+            for (int i = 0; i < n; ++i) mScratch[i] = 0.0f;
+            mixVoice(v, mScratch, n, gain);
+            if (!panned) for (int i = 0; i < n; ++i) mPanMix[i] = 0.0f;
+            panned = true;
+            for (int i = 0; i < n; ++i) {
+                mMix[i] += mScratch[i];
+                mPanMix[i] += mScratch[i]*v.pan;
+            }
+        }
+        auto pcm=[scale](float v) { return short((v>1 ? 1:v< -1 ? -1:v)*scale); };
+        if (panned) {
+            for (int i = 0; i < n; ++i) {
+                buffer[2*i] = pcm(mMix[i] - mPanMix[i]);
+                buffer[2*i+1] = pcm(mMix[i] + mPanMix[i]);
+            }
+        } else {
+            // Both channels are the same: clamp and convert once.
+            for (int i = 0; i < n; ++i) buffer[2*i] = buffer[2*i+1] = pcm(mMix[i]);
+        }
+        buffer += 2*n;
+        left -= n;
     }
 }
 
@@ -214,7 +334,7 @@ int AudioSystem::pickVoice(AudioSystem::Voice* voices, int count) noexcept {
     float oldestScore = -1.0f;
     for (int i = 0; i < count; ++i) {
         if (!voices[i].active) return i;
-        float score = voices[i].age / (voices[i].attack + voices[i].decay);
+        float score = float(voices[i].pos) / float(voices[i].attackN + voices[i].decayN);
         if (score > oldestScore) {
             oldestScore = score;
             oldest = i;
@@ -225,17 +345,24 @@ int AudioSystem::pickVoice(AudioSystem::Voice* voices, int count) noexcept {
 
 void AudioSystem::startVoice(AudioSystem::Voice& v, int wave, float freq, float freqEnd,
                              float gain, float attack, float decay) noexcept {
+    constexpr float kPhasePerHz = 4294967296.0f / kSampleRate;
     v.active = true;
     v.pan=0;
     v.wave = wave;
-    v.freq = freq;
-    v.freqEnd = freqEnd;
-    v.phase = 0.0f;
-    v.phaseInc = 0.0f;
+    v.phase = 0;
     v.gain = gain;
-    v.attack = attack;
-    v.decay = decay;
-    v.age = 0.0f;
+    v.gainRoot = sqrtf(gain);
+    v.pos = 0;
+    v.attackN = int(attack*kSampleRate + 0.5f);
+    v.decayN = int(decay*kSampleRate + 0.5f);
+    if (v.decayN < 1) v.decayN = 1;
+    v.invAttack = v.attackN > 0 ? 1.0f/v.attackN : 0.0f;
+    v.invDecay = 1.0f/v.decayN;
+    // The frequency glides linearly over the release time, then holds.
+    v.inc = uint32_t(freq*kPhasePerHz);
+    v.incEnd = uint32_t(freqEnd*kPhasePerHz);
+    v.incStep = int32_t((freqEnd - freq)*kPhasePerHz/v.decayN);
+    if (v.incStep == 0) v.incEnd = v.inc;
     v.noiseState = v.noiseState * 1664525u + 1013904223u;
 }
 

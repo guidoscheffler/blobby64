@@ -80,23 +80,28 @@ public:
     void servePop() noexcept;
 
 private:
+    // Voices keep time in whole samples and phase in 32-bit fixed point (one
+    // cycle = 2^32), so the mixer needs no division, float-to-int phase wrap
+    // or per-sample envelope branch.
     struct Voice {
         bool active = false;
         // waveform: 0 = sine, 1 = square-ish (sign of sine), 2 = noise,
-        // 3 = triangle, 4 = soft pluck
+        // 3 = triangle, 4 = soft pluck, 5 = seabird (sine on the ambience gain)
         int wave = 0;
         float pan=0;
-        float freq = 440.0f;
-        float freqEnd = 440.0f; // glide target (Hz); == freq for static tone
-        float phase = 0.0f;
-        float phaseInc = 0.0f;
         float gain = 0.5f;
-        float attack = 0.002f;  // seconds
-        float decay = 0.1f;     // seconds to full release
-        float age = 0.0f;
+        float gainRoot = 0.7f;   // sqrt(gain), for the squared pluck envelope
+        uint32_t phase = 0;
+        uint32_t inc = 0;        // phase step per sample at the start frequency
+        uint32_t incEnd = 0;     // phase step once the glide has finished
+        int32_t incStep = 0;     // glide: change of the phase step per sample
+        int pos = 0;             // samples rendered so far
+        int attackN = 0;         // linear attack, in samples
+        int decayN = 1;          // linear release and glide time, in samples
+        float invAttack = 0.0f;
+        float invDecay = 1.0f;
         uint32_t noiseState = 12345u;
     };
-
 
     float musicGain=1,effectsGain=1,ambientGain=.4f;
     float sea=0,wind=0,crowd=0;
@@ -110,7 +115,15 @@ private:
     static constexpr int kSineSize = 1024; // power of two
     float mSine[kSineSize]{};
 
+    // Largest run mixed in one pass; longer buffers are rendered in pieces.
+    static constexpr int kBlock = 512;
+    float mMix[kBlock]{};     // mono sum
+    float mPanMix[kBlock]{};  // right-minus-left half difference of panned voices
+    float mScratch[kBlock]{}; // one panned voice before it is split
+
     void render(short* buffer, size_t numsamples) noexcept;
+    void mixAmbience(float* out, int n) noexcept;
+    void mixVoice(Voice& v, float* out, int n, float gain) noexcept;
     static int pickVoice(Voice* voices, int count) noexcept;
     static void startVoice(Voice& v, int wave, float freq, float freqEnd, float gain,
                            float attack, float decay) noexcept;
