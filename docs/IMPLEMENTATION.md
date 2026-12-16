@@ -57,7 +57,9 @@ from the whistle, including serves and between points, excluding pauses.
 
 ## Match statistics
 
-Results show statistics for the finished match only. A rally starts with a
+Results show statistics for the finished match only. Behind
+them the last ball plays out with the game's ball physics and bounces off the
+two players in their result poses; this is display only (`result_scene.h`). A rally starts with a
 counted contact. An ace is a scoring serve with one contact and a ground fault
 against the receiver. Best streak counts successive scoring events, so a
 Firewall fault counts once. Longest rally counts contacts.

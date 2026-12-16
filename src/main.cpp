@@ -58,6 +58,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 #include "platform/input.h"
 #include "platform/palette.h"
 #include "platform/render3d.h"
+#include "platform/result_scene.h"
 #include "platform/settings.h"
 #include "platform/match_time.h"
 #ifdef BLOBBY64_RECORD_PLAY
@@ -182,6 +183,7 @@ struct App {
     float intro=0;
     MatchStats stats;
     Effects fx;
+    ResultBall resultBall;
     Pulse pulse[2];
     bool confirmReset = false;
 
@@ -842,6 +844,7 @@ void handleGame(App& app, InputSystem& input) {
             goToTitle(app, input);
         } else {
             app.screen = Screen::kResult;
+            app.resultBall.start(app.curWorld.ballPos, app.curWorld.ballVel);
             app.fx.confetti();
             debugf("STATE RESULTS\n");
             input.clearEdges();
@@ -1241,6 +1244,13 @@ void buildFrameState(App& app, FrameState& fs) {
             }
         }
     }
+    const bool result = app.screen==Screen::kResult;
+    if(result) {
+        // The players stand at the sides and the last ball plays out around them.
+        fs.ballX = app.resultBall.x();
+        fs.ballY = app.resultBall.y();
+        fs.ballRot += app.resultBall.spin;
+    }
     fs.showNet = true;
     fs.bloodCount = 0;
     fs.ballOffscreen = ballHidden(fs.ballY);
@@ -1250,19 +1260,17 @@ void buildFrameState(App& app, FrameState& fs) {
         fs.lean[i]=app.fx.lean[i];
         float vy=fx_to_double(app.curWorld.blobVel[i].y);
         float wobble=app.fx.wobble[i];
-        if(app.screen==Screen::kResult) {
-            float t=app.fx.resultTime;
-            fs.blobY[i]=455.5f;
-            fs.blobX[i]=i ? 730:70;
-            if(app.game.match().winningPlayer()==Side(i)) {
-                if(t<1.8f) {
-                    fs.blobY[i]-=90*fabsf(sinf(t*5.236f));
-                    fs.lean[i]=10*sinf(t*5.236f);
-                } else fs.lean[i]=0;
-                fs.blobSquash[i]=0;
-            } else {
-                fs.blobSquash[i]=fminf(1,t*1.6f);
-                fs.lean[i]=0;
+        if(result) {
+            const ResultPose pose=resultPose(i,app.game.match().winningPlayer()==Side(i),app.fx.resultTime);
+            fs.blobX[i]=pose.x;
+            fs.blobY[i]=pose.y;
+            fs.blobSquash[i]=pose.squash;
+            fs.lean[i]=pose.lean;
+            float dx=fs.ballX-pose.x, dy=fs.ballY-(pose.y-20.0f);
+            float len=sqrtf(dx*dx+dy*dy);
+            if(len>1e-3f) {
+                fs.blobEyeX[i]=dx/len;
+                fs.blobEyeY[i]=-dy/len;
             }
         } else if(wobble>0) fs.blobSquash[i]+=.15f*wobble/.17f*sinf(wobble*44);
         else if(vy<0) fs.blobSquash[i]-=.18f*fminf(1,-vy/15);
@@ -1424,6 +1432,8 @@ int main() {
         if(app.screen==Screen::kTitle && app.intro<1.2f) app.intro+=dt;
         if(app.screen==Screen::kResult || (app.screen==Screen::kGame && !app.game.isPaused()))
             app.fx.advance(dt,app.screen==Screen::kResult);
+        if(app.screen==Screen::kResult)
+            app.resultBall.advance(dt,app.fx.resultTime,int(app.game.match().winningPlayer()),app.opts.rate);
         app.frame++;
         if((app.screen!=Screen::kGame || !app.game.isPaused()) && !app.fromPause)
             app.oscPhase += dt * 0.12f;

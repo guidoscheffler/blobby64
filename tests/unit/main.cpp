@@ -8,6 +8,7 @@
 int test_feedback();
 int test_fixed();
 int test_shadows();
+int test_result_scene();
 int test_blood();
 int test_settings();
 int test_constants();
@@ -26,6 +27,7 @@ struct TestCase {
 constexpr TestCase kTests[] = {
     {"fixed", test_fixed},
     {"shadows", test_shadows},
+    {"result-scene", test_result_scene},
     {"blood", test_blood},
     {"settings", test_settings},
     {"constants", test_constants},
