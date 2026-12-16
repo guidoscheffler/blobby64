@@ -473,7 +473,9 @@ void startMatch(App& app, bool attractMode) {
     app.matchCount++;
     app.pendingJump[0] = app.pendingJump[1] = false;
     GameOptions g = toGameOptions(app.opts);
-    const uint32_t seed = 0x5EED1234u + app.matchCount;
+    // The moment the player starts the match varies the CPU's random choices
+    // from one power-on to the next. A recording stores the seed it used.
+    const uint32_t seed = 0x5EED1234u + app.matchCount + uint32_t(get_ticks_us()) * 2654435761u;
     app.game.configure(g, seed);
     app.game.startMatch(attractMode);
 #ifdef BLOBBY64_RECORD_PLAY

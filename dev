@@ -18,7 +18,7 @@ Usage: ./dev COMMAND
                     captures (default: ./blobby64-recording-*.log; -v lists points)
   shot-lab [FILE]   Replay SHOT lines against every CPU tier, style and seat
                     (default: tests/data/recorded_shots.txt)
-  cpu-lab           Seeded CPU matches: tier ordering, termination, shot mix
+  cpu-lab           Seeded CPU matches: tier ordering, termination, shot mix, serves
   rules-lab [RULE]  CPU mirror matches per rule set: rally length and faults
   test              Native C++ unit tests (inside builder)
   sanitize          Native ASan/UBSan tests and extended CPU matches

@@ -124,7 +124,9 @@ so a late read shows as a late turn. Long rallies tire
 every tier: after 10, 15, 20, 30, 38 and 45 seconds (Very Easy to Godlike) each
 read slows by one more tick every two seconds, which also ends any rally
 between two CPUs. Very Easy and Easy receive the first ball from the ground
-and use their style on serves and after their first touch.
+and use their style on serves and after their first touch. After its last
+allowed touch a bot of any tier steps out of the ball's way (Blobby 64
+adaptation; the upstream scripts play on into a fourth touch).
 
 Every tier below Godlike also slips, the way a player does. Each opponent
 touch rolls two seeded chances: a lapse reads that touch up to 30 ticks
@@ -132,14 +134,26 @@ later, and a misjudged ball is believed up to 70 units to one side until the
 bot's next own touch. Both are twice as likely for a flat or falling ball and
 half as likely for a steep lob, so a pressing shot draws the error. Very Easy
 and Easy instead stand 7 to 14 units wrong under every ball, which keeps one
-serve from winning the same way every time. The rolls come from the match
-seed, so a recording still replays exactly.
+serve from winning the same way every time. Easy cannot read a rebound, but
+it walks after a ball that goes into its back wall close to the ground
+instead of waiting for it at its usual spot. The rolls come from the match
+seed, so a recording still replays exactly. The platform layer mixes the time
+of the match start into that seed, so the first match after power-on does not
+repeat.
+
+Hyp014 serves from three fixed spots, which gives three exact serves: a flat
+drive just over the net, a ball off the server's own back wall and the net
+cap, and a lob. Hard to Godlike keep them. For the Offensive and Balanced
+styles the weaker tiers pick a spot per serve instead (Blobby 64 adaptation):
+Very Easy and Easy lob from one of five spots and serve the drive one time in
+ten; Medium lobs 55% of the time, drives from one of two spots 35% and serves
+off its own back wall 10%.
 
 | Difficulty | What it can read |
 | --- | --- |
 | Very Easy | A touch 20 ticks late; a wall or net rebound 14 ticks after it happens. |
 | Easy | A touch 12 ticks late; a wall or net rebound 10 ticks after it happens. |
-| Medium | A touch 8 ticks late; wall rebounds once they are 25 ticks away; net deflections after they happen. Lapse 10%, misjudged ball 16% of opponent touches. |
+| Medium | A touch 8 ticks late; wall rebounds once they are 25 ticks away; net deflections after they happen. Lapse 25%, misjudged ball 35% of opponent touches. |
 | Hard | A touch 3 ticks late; every rebound except off the net cap. Lapse 9%, misjudged ball 16%. |
 | Very Hard | A touch 2 ticks late; every rebound. Lapse 5%, misjudged ball 7%. |
 | Godlike | Everything, at once. No slips. |
@@ -158,25 +172,31 @@ right seat:
 
 | Tier | Defensive | Offensive | Balanced |
 | --- | --- | --- | --- |
-| Very Easy | 49% | 53% | 51% |
-| Easy | 69% | 75% | 73% |
-| Medium | 93% | 92% | 90% |
-| Hard | 96% | 95% | 94% |
-| Very Hard | 98% | 98% | 97% |
-| Godlike | 100% | 100% | 99% |
+| Very Easy | 48% | 53% | 52% |
+| Easy | 75% | 78% | 78% |
+| Medium | 90% | 85% | 84% |
+| Hard | 96% | 95% | 95% |
+| Very Hard | 98% | 98% | 98% |
+| Godlike | 100% | 100% | 100% |
 
-Very Easy touches 65% of these shots and Easy 90%. `./dev shot-lab` also
+Very Easy touches 65% of these shots and Easy 93%. `./dev shot-lab` also
 plays a family of jump serves from the start of a match (the server steps
 left for 1 to 12 ticks and jumps with a short or a long press): every tier
-touches at least 93% of them, so no serve is a free point; Very Easy returns
+touches at least 87% of them, so no serve is a free point; Very Easy returns
 about two thirds and Hard to Godlike 96% to 100%.
 
 In seeded CPU matches the stronger neighbouring tier wins the pairing for
 every style, and every match ends. Two pairings are not won in every seat:
-Easy against Very Easy Defensive (10 of 16 matches) and Hard against Medium
-Balanced (14 of 16). Against Hard Defensive, Hard Offensive sends 14% of its
-balls short and 72% off the back wall; Hard Balanced sends 56% short, 10%
-deep and 29% off the back wall.
+Easy against Very Easy Defensive and Hard against Medium Offensive (15 of 16
+matches each). Against Hard Defensive, Hard Offensive sends 15% of its balls
+short and 71% off the back wall; Hard Balanced sends 56% short, 9% deep and
+30% off the back wall.
+
+`./dev cpu-lab` also lists the serves against a player who never moves. With
+the Offensive and Balanced styles, Very Easy and Easy send 7% to 9% of their
+serves less than 50 units above the net top, Medium 35% to 39% and Hard to
+Godlike 39% to 40%; the tiers up to Medium serve 7 to 10 different balls,
+Hard to Godlike 3 to 5.
 
 ### Rule play
 
@@ -215,12 +235,12 @@ the net per rally, Hard and Godlike:
 
 | Rule | Hard Def. | Hard Off. | Hard Bal. | Godlike Def. | Godlike Off. | Godlike Bal. |
 | --- | --- | --- | --- | --- | --- | --- |
-| Default | 28.2 | 18.6 | 23.1 | 73.0 | 96.4 | 87.0 |
+| Default | 30.7 | 19.9 | 24.5 | 71.7 | 96.0 | 88.0 |
 | One Hit Wonder | 24.6 | 10.6 | 19.3 | 77.2 | 114.1 | 125.2 |
 | Tennis | 28.8 | 9.5 | 18.0 | 79.6 | 61.4 | 115.7 |
 | The Double | 16.4 | 4.6 | 9.0 | 71.8 | 22.5 | 34.9 |
-| Jumping Jack | 17.2 | 12.7 | 11.4 | 36.9 | 19.3 | 15.9 |
-| Sticky Mode | 14.2 | 13.4 | 11.5 | 13.9 | 26.1 | 23.5 |
+| Jumping Jack | 18.6 | 12.8 | 10.8 | 37.1 | 18.0 | 16.0 |
+| Sticky Mode | 14.6 | 13.0 | 12.4 | 15.1 | 27.7 | 17.8 |
 
 Before the CPU knew the rule, the same matches gave 0.0 to 1.3 balls per
 rally in One Hit Wonder and Tennis, 1.6 to 2.7 in The Double and 0.0 to 4.7

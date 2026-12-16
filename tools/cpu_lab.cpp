@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Guido Scheffler (Blobby 64, a port of Blobby Volley 2)
 //
 // Full seeded CPU matches (./dev cpu-lab): tier ordering in both seats,
-// termination, rally length, and where each style sends the ball.
+// termination, rally length, where each style sends the ball, and the serves.
 #include "lab_configs.hpp"
 
 #include <cstdio>
@@ -73,6 +73,52 @@ Result run(PlayerConfig left, PlayerConfig right, std::uint32_t seed) {
 }
 
 PlayerConfig cpu(int style, int level) { return {true, CpuStyle(style), CpuLevel(level)}; }
+
+// The serves of one tier and style against a player who never moves: how
+// often the ball crosses flat, and how many different serves there are.
+void serves(int style, int level) {
+    constexpr int kMaxKinds = 64;
+    fx_t seen[kMaxKinds][2];
+    int kinds = 0, total = 0, flat = 0, low = 0;
+    double height = 0, speed = 0;
+    for (int seed = 1; seed <= 2 * kSeeds; ++seed) {
+        GameOptions options;
+        options.players[kSideLeft] = cpu(style, level);
+        options.players[kSideRight].cpu = false;
+        Game game;
+        game.configure(options, seed * 6151u);
+        game.startMatch(false);
+        const Match& match = game.match();
+        bool crossed = false;
+        for (int tick = 0; tick < 40000 && match.winningPlayer() == kSideNone; ++tick) {
+            game.step();
+            MatchEventOut events[Game::kMaxOutEvents];
+            const int n = game.pollEvents(events, Game::kMaxOutEvents);
+            for (int e = 0; e < n; ++e)
+                if (events[e].type == MatchEventType::kPointScored) crossed = false;
+            const PhysState world = match.physics().state();
+            if (crossed || world.ballPos.x <= kNetPositionX || match.getBallDown()) continue;
+            crossed = true;
+            ++total;
+            // Height of the ball's lower edge above the net top.
+            const double over = fx_to_double(kNetSpherePosition - kNetRadius - kBallRadius - world.ballPos.y);
+            height += over;
+            speed += fx_to_double(world.ballVel.len());
+            flat += over < 100;
+            low += over < 50;
+            int k = 0;
+            while (k < kinds && (seen[k][0] != world.ballVel.x || seen[k][1] != world.ballVel.y)) ++k;
+            if (k == kinds && kinds < kMaxKinds) {
+                seen[kinds][0] = world.ballVel.x;
+                seen[kinds++][1] = world.ballVel.y;
+            }
+        }
+    }
+    const int n = total ? total : 1;
+    std::printf("%-10s %-10s %7d %6d%% %6d%% %8.0f %7.1f %8d\n", kLevelNames[level],
+                kStyleNames[style], total, 100 * flat / n, 100 * low / n, height / n, speed / n,
+                kinds);
+}
 
 } // namespace
 
@@ -176,6 +222,14 @@ int main() {
                         100 * mix.banked / total);
         }
     }
+    std::printf("\nServes against a player who never moves, %d seeds: share crossing less than "
+                "100 and 50 units above the net top, mean clearance and speed at the net, "
+                "different serves.\n", 2 * kSeeds);
+    std::printf("%-10s %-10s %7s %7s %7s %8s %7s %8s\n", "tier", "style", "serves", "<100", "<50",
+                "clear", "speed", "kinds");
+    for (int level = 0; level < kCpuLevelCount; ++level)
+        for (int style = 0; style < kCpuStyleCount; ++style) serves(style, level);
+
     if (unfinished) {
         std::printf("\nFAIL %d matches did not finish within %d ticks\n", unfinished, kCap);
         return 1;

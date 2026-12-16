@@ -115,9 +115,9 @@ human on the left against a Balanced, Medium CPU on the right.
 
 | Difficulty | What a player sees |
 | --- | --- |
-| Very Easy | Reacts late and receives from the ground. It gets to most balls, also a serve off its back wall, but often plays them badly. |
-| Easy | Returns plain balls from the ground, is often late for wall rebounds, jumps only for a slow, high ball on its side. |
-| Medium | Plays its style fully, turns late for rebounds, is caught by net deflections and short balls, and misjudges a ball now and then. |
+| Very Easy | Reacts late and receives from the ground. It gets to most balls, also a serve off its back wall, but often plays them badly. Serves lobs. |
+| Easy | Returns plain balls from the ground, is often late for wall rebounds, jumps only for a slow, high ball on its side. Serves lobs. |
+| Medium | Plays its style fully, turns late for rebounds, is caught by net deflections and short balls, and misjudges a fair share of balls. Mixes lobs and flat serves. |
 | Hard | Rarely wrong-footed; aims ground shots away from where the opponent stands. Misjudges a ball only occasionally. |
 | Very Hard | Reads every rebound and misjudges a ball about half as often as Hard. |
 | Godlike | Plans the contact as soon as the ball is struck and keeps multi-touch attacks together. |
@@ -160,7 +160,7 @@ CPU tuning and match recording:
 | `./dev shots FILE` | Print the incoming shots of a saved recording as `SHOT` lines |
 | `./dev analyze [-v] [FILE...]` | Tuning statistics per match and matchup; defaults to `blobby64-recording-*.log` |
 | `./dev shot-lab [FILE]` | Play `SHOT` lines against every CPU tier, style and seat |
-| `./dev cpu-lab` | Seeded CPU matches: tier ordering, termination and shot mix |
+| `./dev cpu-lab` | Seeded CPU matches: tier ordering, termination, shot mix and serves |
 | `./dev rules-lab [RULE]` | CPU mirror matches per rule set: rally length and faults |
 
 ### Project layout

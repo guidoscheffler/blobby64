@@ -49,6 +49,9 @@ constexpr fx_t kLowImpactY = kGroundPlaneHeightMax - kBlobbyHeight - kBallRadius
 constexpr fx_t kMoveToBand = kBlobbySpeed >> 1;
 // simulate_until caps at 75*5 steps (IScriptableComponent.cpp).
 constexpr int kPredictMaxSteps = 75 * 5;
+// Ground reception: a ball that meets the back wall below this height (world
+// y) comes down beside the wall.
+constexpr fx_t kLowWallY = fx_from_int(365);
 } // namespace
 
 void CpuBot::init(Side side, PlayerConfig config, std::uint32_t seed, int rate,
@@ -232,8 +235,10 @@ void CpuBot::receiveOnGround() noexcept {
     // along the believed flight and walk under the ball once it comes down.
     Vec2 pos = mPerceived.ballPos;
     Vec2 vel = mPerceived.ballVel;
+    fx_t wallY = 0; // where the believed ball leaves through the back wall
     for (int step = 0; step < mTier.groundHorizon && (pos.y < kLowImpactY || vel.y < 0); ++step) {
         stepBelief(pos, vel, step);
+        if (!wallY && pos.x < kBallRadius) wallY = pos.y;
     }
     // Very Easy leaves gaps between its runs for the ball. Movement itself
     // still comes from ordinary controller inputs.
@@ -244,12 +249,15 @@ void CpuBot::receiveOnGround() noexcept {
                       pos.y >= fx_from_int(mTier.groundHeight);
     // With a single touch the ball has to cross at once: stand behind it.
     const fx_t behind = mBudget == 1 ? fx_from_int(26) : 0;
-    // ... and wait that much deeper as well.
-    moveTo(mine ? pos.x - behind : fx_from_int(mTier.home) - behind);
+    // ... and wait that much deeper as well. A ball that goes into the wall
+    // low will drop close to it: Easy walks back after that one.
+    const bool low = mTier.wallSpot && wallY >= kLowWallY;
+    const fx_t wait = fx_from_int(low ? mTier.wallSpot : mTier.home);
+    moveTo(mine ? pos.x - behind : wait - behind);
 }
 
 void CpuBot::handsOff() noexcept {
-    // The rule allows no further touch: step out of the ball's way.
+    // No further touch is allowed: step out of the ball's way.
     Vec2 pos = mPerceived.ballPos, vel = mPerceived.ballVel;
     for (int step = 0; step < kPredictMaxSteps && (pos.y < kLowImpactY || vel.y < 0); ++step) {
         stepBelief(pos, vel, step);
@@ -455,6 +463,7 @@ Input CpuBot::update(Side side, const PhysState& worldIn, int ownTouches, int op
     mOldOwnTouches = ownTouches;
     if (oppTouched) rollSlips(world);
     if (ownTouched || !gameRunning) mMisjudge = 0;
+    if (gameRunning) mHyp.spotSet = false; // the next serve picks its spot anew
     updateBelief(world, gameRunning, oppTouched, ownTouched);
     // Tennis allows one bounce per side; the bot sees it like a player does.
     if (!gameRunning || !ballValid || oppTouched || ownTouched) mBounced = false;
@@ -495,7 +504,9 @@ Input CpuBot::update(Side side, const PhysState& worldIn, int ownTouches, int op
 
     const bool groundReception = mTier.groundHorizon > 0;
     const bool hyp = mStyle != CpuStyle::kDefense || mPlanner;
-    if (rally && mBudget < kMaxTouches && ownTouches >= mBudget) {
+    if (rally && ownTouches >= mBudget) {
+        // Also after the third touch of the ordinary rules: one more would
+        // be the fault, wherever the ball is going.
         handsOff();
     } else if (groundReception && rally && ownTouches == 0 && !readableSetup()) {
         receiveOnGround();

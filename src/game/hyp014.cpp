@@ -189,6 +189,18 @@ void CpuBot::hypServe(bool serving, bool ready) noexcept {
         return;
     }
     int offset = mHyp.serve < 3 ? 8 : mHyp.serve < 7 ? -10 : -5;
+    // Blobby 64: the weaker tiers do not repeat three exact serves. They pick
+    // a spot per serve: mostly one of five lobs, now and then the drive (from
+    // two spots) or the serve off the own back wall and the net cap.
+    if ((mTier.serveLob || mTier.serveDrive) && mBudget == kMaxTouches) {
+        if (!mHyp.spotSet) {
+            const int roll = int(mSlipRng.range(1000));
+            mHyp.spot = roll < mTier.serveLob ? -4 - int(mSlipRng.range(5)) :
+                        roll < mTier.serveLob + mTier.serveDrive ? -9 - int(mSlipRng.range(2)) : 8;
+            mHyp.spotSet = true;
+        }
+        offset = mHyp.spot;
+    }
     // A one-touch serve has to cross the net; The Double serves a set.
     if (mBudget == 1 && offset > 0) offset = -10;
     if (mBudget == 2) offset = -1;

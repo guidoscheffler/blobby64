@@ -386,7 +386,7 @@ int testRecordedShots() {
             // Each step up the ladder is one a player can feel.
             CHECK((returned[1][seat] - returned[0][seat]) * 100 >= plays * 8);
             CHECK((touched[1][seat] - touched[0][seat]) * 100 >= plays * 12);
-            CHECK((returned[2][seat] - returned[1][seat]) * 100 >= plays * 10);
+            CHECK((returned[2][seat] - returned[1][seat]) * 100 >= plays * 5);
             CHECK(returned[3][seat] > returned[2][seat]);
             CHECK(returned[4][seat] > returned[3][seat]);
             CHECK(returned[5][seat] > returned[4][seat]);
@@ -586,6 +586,87 @@ int testSinglePlayerServeReturns() {
     CHECK(returns[0] >= 52 && aces[0] <= 12);
     for (int level = 1; level < kCpuLevelCount; ++level) CHECK(returns[level] >= 58);
     CHECK(aces[5] == 0);
+    return 0;
+}
+
+int testEasyWalksAfterLowWallBall() {
+    // A jump serve from a step behind the ball that meets the receiver's back
+    // wall close to the ground (state right after the server's touch, from a
+    // recorded match). Easy cannot read the rebound, but it walks after the
+    // ball instead of watching it drop, and gets to most of them.
+    shots::Shot shot;
+    CHECK(shots::parse("SHOT 10147 1 1 0 0 11501568 23659245 41222144 29851648 0 -779664 0 0 "
+                       "229376 0 13544310 18952948 437110 -740620 3305 6554 1 0 11 0 -79 -79 0",
+                       shot));
+    CHECK(shot.kind[shots::kWall]);
+    for (int style = 0; style < kCpuStyleCount; ++style) {
+        for (Side seat : {kSideLeft, kSideRight}) {
+            int touched = 0;
+            for (std::uint32_t seed = 1; seed <= 32; ++seed)
+                touched += shots::play(shot, cpu(style, int(CpuLevel::kEasy)), seat, seed * 7919u)
+                               .touched;
+            CHECK(touched >= 18);
+        }
+    }
+    return 0;
+}
+
+int testTierServes() {
+    // The serves of the Attack and Placement styles against a player who
+    // never moves. Very Easy and Easy lob from several spots and rarely serve
+    // flat; Medium mixes lobs and drives; from Hard on it is the style's own
+    // three serves.
+    std::printf("  serves, flat/all (different):");
+    for (int level = 0; level < kCpuLevelCount; ++level) {
+        for (int style = 1; style < kCpuStyleCount; ++style) {
+            fx_t seen[64][2];
+            int kinds = 0, total = 0, flat = 0;
+            for (std::uint32_t seed = 1; seed <= 8; ++seed) {
+                GameOptions options;
+                options.players[kSideLeft] = cpu(style, level);
+                options.players[kSideRight].cpu = false;
+                Game game;
+                game.configure(options, seed * 6151u);
+                game.startMatch(false);
+                const Match& match = game.match();
+                bool crossed = false;
+                // A lost serve ends the series: this opponent never serves.
+                for (int tick = 0; tick < 12000 && match.winningPlayer() == kSideNone; ++tick) {
+                    game.step();
+                    MatchEventOut events[Game::kMaxOutEvents];
+                    const int n = game.pollEvents(events, Game::kMaxOutEvents);
+                    for (int e = 0; e < n; ++e)
+                        if (events[e].type == MatchEventType::kPointScored) crossed = false;
+                    const PhysState world = match.physics().state();
+                    if (crossed || world.ballPos.x <= kNetPositionX || match.getBallDown()) continue;
+                    crossed = true;
+                    ++total;
+                    // The ball's lower edge less than 50 units above the net top.
+                    flat += kNetSpherePosition - kNetRadius - kBallRadius - world.ballPos.y <
+                            fx_from_int(50);
+                    int k = 0;
+                    while (k < kinds &&
+                           (seen[k][0] != world.ballVel.x || seen[k][1] != world.ballVel.y)) ++k;
+                    if (k == kinds && kinds < 64) {
+                        seen[kinds][0] = world.ballVel.x;
+                        seen[kinds++][1] = world.ballVel.y;
+                    }
+                }
+            }
+            std::printf(" %d/%d (%d)", flat, total, kinds);
+            CHECK(total >= 60);
+            if (level <= int(CpuLevel::kEasy)) {
+                CHECK(kinds >= 5);
+                CHECK(flat * 100 <= total * 18);
+            } else if (level == int(CpuLevel::kMedium)) {
+                CHECK(kinds >= 6);
+                CHECK(flat * 100 >= total * 20 && flat * 100 <= total * 50);
+            } else {
+                CHECK(kinds <= 5);
+            }
+        }
+    }
+    std::printf("\n");
     return 0;
 }
 
@@ -797,6 +878,24 @@ int testRulePlay() {
     return 0;
 }
 
+int testNoNeedlessFourthTouch() {
+    // After its third touch a bot steps out of the ball's way. Before, most
+    // tiers lost 5% to 80% of their rallies to a fourth touch, some of them
+    // on a ball that was already on its way over the net.
+    std::printf("  rallies lost to a fourth touch:");
+    for (int level = 0; level < kCpuLevelCount; ++level) {
+        RulePlay play;
+        for (int style = 0; style < kCpuStyleCount; ++style)
+            for (std::uint32_t seed = 1; seed <= 2; ++seed)
+                playRule(play, Ruleset::kDefault, cpu(style, level), 7, seed * 7919u);
+        std::printf(" %s %d/%d", kLevels[level], play.touchFaults, play.rallies);
+        CHECK(play.finished == play.matches);
+        CHECK(play.touchFaults * 100 <= play.rallies * 10);
+    }
+    std::printf("\n");
+    return 0;
+}
+
 } // namespace
 
 int test_cpu() {
@@ -811,11 +910,14 @@ int test_cpu() {
     rc |= testRecordedShots();
     rc |= testCpuMatchTermination();
     rc |= testRulePlay();
+    rc |= testNoNeedlessFourthTouch();
     rc |= testDifficultyOrdering();
     rc |= testStrongerTiersRallyLonger();
     rc |= testStylesPlaceDifferently();
     rc |= testCpuServesAndReturns();
     rc |= testSinglePlayerServeReturns();
+    rc |= testEasyWalksAfterLowWallBall();
+    rc |= testTierServes();
     rc |= testPlayerCanWinOnVeryEasy();
     if (rc == 0) std::puts("PASS cpu tests");
     return rc;

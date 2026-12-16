@@ -108,19 +108,29 @@ struct CpuTier {
     int lapseTicks;
     int misjudgeChance; // the ball is believed up to `misjudge` units aside
     int misjudge;       // until the bot's next own touch
+    // Serve of the Attack and Placement styles (chances per 1000; both 0:
+    // the style's own three serves). The rest is the serve off the bot's own
+    // back wall and the net cap.
+    int serveLob = 0;   // a lob from one of a few spots behind the ball
+    int serveDrive = 0; // the flat drive just over the net
+    // Ground reception: where the bot waits, in units from its back wall, for
+    // a ball that goes into that wall low (0: at `home`, like any rebound).
+    int wallSpot = 0;
 };
 
 constexpr CpuTier kCpuTiers[kCpuLevelCount] = {
     // Very Easy: reacts late and runs for the ball once it comes down, with
     // short breaks. It gets to most balls, including a serve off its back
-    // wall, and stands a little wrong under every one.
-    {20, 20, 14, Physics::kHitWalls | Physics::kHitNet, 0, 0, 10, 6, 260, 2, 130, false, false, 0, 0, 1000, 14},
+    // wall, and stands a little wrong under every one. Serves lobs.
+    {20, 20, 14, Physics::kHitWalls | Physics::kHitNet, 0, 0, 10, 6, 260, 2, 130, false, false, 0, 0, 1000, 14, 900, 100},
     // Easy: follows the ball's flight from the ground; rebounds are news, and
-    // it stands a little wrong under every ball.
-    {12, 10, 10, Physics::kHitWalls | Physics::kHitNet, 0, 0, 15, 30, 310, 0, 172, true, false, 0, 0, 1000, 14},
+    // it stands a little wrong under every ball. A ball into its back wall
+    // close to the ground it walks after. Serves lobs.
+    {12, 10, 10, Physics::kHitWalls | Physics::kHitNet, 0, 0, 15, 30, 310, 0, 172, true, false, 0, 0, 1000, 14, 900, 100, 60},
     // Medium: plays the style; sees a wall rebound coming late and a net
-    // deflection not at all, and slips on some balls of any kind.
-    {8, 8, 8, Physics::kHitNet, Physics::kHitWalls, 25, 20, 0, 0, 0, 0, false, false, 100, 30, 160, 70},
+    // deflection not at all, and slips on a good share of balls of any kind.
+    // Serves lobs and drives, rarely the serve off its own back wall.
+    {8, 8, 8, Physics::kHitNet, Physics::kHitWalls, 25, 20, 0, 0, 0, 0, false, false, 250, 30, 350, 70, 550, 350},
     // Hard: only the net cap still surprises it; places shots; slips rarely.
     {3, 3, 3, Physics::kHitNetCap, 0, 0, 30, 0, 0, 0, 0, false, true, 90, 30, 160, 70},
     // Very Hard: reads every rebound and slips about half as often as Hard.
@@ -225,6 +235,8 @@ private:
         int remaining = 0;
         int score = 0;
         int hold = 0;
+        int spot = 0;         // serve: steps from the ball, once chosen
+        bool spotSet = false;
         fx_t target = fx_from_int(200);
         Vec2 expected, velocity;
     } mHyp;

@@ -60,7 +60,7 @@ part of the ROM.
 ## CPU and game settings
 
 - `data/scripts/reduced.lua` by Soeren D. Schulze (2010, GPL-2.0-or-later), with changes by ngc92, and `data/bot_api.lua` provide Reduced's movement and prediction routines in `src/game/cpu.cpp`.
-- `data/scripts/hyp014.lua` provides the serve selection, shot targets, jump timing and net tactics adapted to a bounded fixed-point search in `src/game/hyp014.cpp`.
+- `data/scripts/hyp014.lua` provides the serve selection, shot targets, jump timing and net tactics adapted to a bounded fixed-point search in `src/game/hyp014.cpp`. Very Easy, Easy and Medium choose among more serve spots than the script's three (Blobby 64 adaptation).
 - `src/ScriptedInputSource.cpp`, `data/config.xml` and `src/state/OptionsState.cpp` provide the reaction delay after an opponent touch, rally fatigue, bot defaults and game speed range. The six difficulty tiers, their ball-reading model, the Balanced style and the rule-aware play (one-touch returns, sets for The Double, the Jumping Jack and Sticky Mode searches) in `src/game/cpu.cpp` and `src/game/hyp014.cpp` are Blobby 64 additions.
 - `src/PhysicState.cpp` — `swapSides` in `src/game/physics.cpp`.
 
