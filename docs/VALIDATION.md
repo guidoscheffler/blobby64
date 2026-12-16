@@ -58,17 +58,18 @@ are under `build/memory/`. Use the release ROM for play.
   colors, FPS and blood. It fills any unused blood slots and the sand pool
   in the presentation layer, switches courts through Pause, restarts the
   match and checks for real contacts and a peak of 880 dynamic vertices.
+  Each dynamic vertex buffer is followed by a guard struct that is checked
+  every frame.
   Extra particles in the stress screenshots are deliberate.
 
 ## Memory and rendering
 
 The display, Tiny3D viewport and dynamic vertex buffers use three slots.
-RSP syncpoints protect vertex reuse. Shadow masks follow the same display
-rotation. Ball coordinates are precomputed at startup. A shared 64-particle
-pool handles sand and match-end confetti. The app, controller state, event
-scratch space and renderer are in static storage. No new runtime files.
-Watch for black frames, altered input or crashes during a long session. The linker map alone
-does not establish the 4 MB runtime high-water mark.
+RSP syncpoints protect vertex reuse. Ball coordinates are precomputed at
+startup. A shared 64-particle pool handles sand and match-end confetti. The
+app, controller state, event scratch space and renderer are in static storage.
+No new runtime files. The linker map alone does not establish the 4 MB runtime
+high-water mark.
 
 ### Memory footprint
 

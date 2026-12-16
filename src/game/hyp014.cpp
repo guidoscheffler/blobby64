@@ -126,6 +126,13 @@ int flight(Shot shot, Vec2 ball, Vec2 v) {
             if (clearance < unit(shot.low) || clearance > unit(shot.high)) attack = false;
         }
         if (ball.y >= unit(380) && v.y > 0) break;
+        // Nothing below acts on a ball in free flight above the landing
+        // height, so such a stretch is taken at once. The loop counts its
+        // last step.
+        if (const int n = Physics::freeFlight(ball, v, horizon - 1 - i, unit(380))) {
+            i += n - 1;
+            continue;
+        }
         const bool outward = v.x > 0;
         if (Physics::stepBallUnread(ball, v, 0) & Physics::kHitNet && shot.clean) return 1;
         banked |= outward && v.x < 0 && ball.x > unit(700);

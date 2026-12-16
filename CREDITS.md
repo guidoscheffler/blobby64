@@ -33,8 +33,8 @@ Paths below are relative to the upstream repository.
 - `data/gfx/ball14.bmp` — converted to a 32×32 grayscale texture for spin frame 14.
 - `data/gfx/ball15.bmp` — converted to a 32×32 grayscale texture for spin frame 15.
 - `data/gfx/ball16.bmp` — converted to a 32×32 grayscale texture for spin frame 16.
-- `data/backgrounds/strand2.bmp` — Richard Bertrand’s beach, resized to 320×240 RGBA5551 with the static post and net shadow removed. Small regions supply palm, cloud and shoreline movement in `src/platform/render3d.cpp`.
-- `data/backgrounds/strand1.bmp` — stadium court, resized to 320×240 RGBA5551 with the static post and net shadow removed. The renderer reuses strips for flag and crowd movement.
+- `data/backgrounds/strand2.bmp` — Richard Bertrand’s beach, resized to 320×240 RGBA5551, dithered, with the static post and net shadow removed. Small regions supply palm, cloud and shoreline movement in `src/platform/render3d.cpp`.
+- `data/backgrounds/strand1.bmp` — stadium court, resized to 320×240 RGBA5551, dithered, with the static post and net shadow removed. The renderer reuses strips for flag and crowd movement.
 
 `docs/images/gameplay.png` is a screenshot of the ROM running in ares. It shows
 the beach background and ball listed above and is covered by the same licence.

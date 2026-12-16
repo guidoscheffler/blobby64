@@ -58,14 +58,25 @@ def courts(data):
                 weight = min(14, end+14-x)
                 row[x] = tuple((a*weight + b*(14-weight))//14 for a,b in zip(src,row[x]))
 
+        # Floyd-Steinberg error diffusion to five bits per channel: the sky
+        # and sand gradients would band otherwise. The copy blit shows the
+        # result as it is, so this costs nothing in the game.
+        carry = [[[0.0]*3 for _ in range(322)] for _ in range(241)]
         lines.append("{")
         for y in range(240):
             line = []
             for x in range(320):
                 samples = [row[i] for row in rows[y*5//2:(y+1)*5//2]
                            for i in range(x*5//2, (x+1)*5//2)]
-                r, g, b = [sum(c) // len(samples) for c in zip(*samples)]
-                line.append(((r >> 3) << 11) | ((g >> 3) << 6) | ((b >> 3) << 1) | 1)
+                packed = 1
+                for c, shift in enumerate((11, 6, 1)):
+                    # Level n stands for 8n+4, the centre of what >>3 maps to it.
+                    level = sum(s[c] for s in samples)/len(samples)/8 - .5 + carry[y][x+1][c]
+                    q = min(31, max(0, int(level + .5)))
+                    for dx, dy, weight in ((1, 0, 7), (-1, 1, 3), (0, 1, 5), (1, 1, 1)):
+                        carry[y+dy][x+1+dx][c] += (level - q)*weight/16
+                    packed |= q << shift
+                line.append(packed)
             lines.append("{" + numbers(line) + "},")
         lines.append("},")
     return "\n".join(lines) + "\n};\n"

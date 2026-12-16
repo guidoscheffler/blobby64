@@ -218,8 +218,10 @@ int Physics::ballWorldCollisions(Vec2& pos, Vec2& vel, Side* groundSide, Side* n
         // energy split — perpendicular kinetic component x0.7, parallel x0.9.
         fx_t dx = pos.x - kNetPositionX;
         fx_t dy = pos.y - kNetSpherePosition;
-        fx_t dist = fx_len(dx, dy);
-        if (dist < kNetCapRadiusSum) {
+        // Squared distances first: floor(sqrt(d2)) < r is d2 < r*r for an
+        // integer r, and the root is only needed for an actual contact.
+        if (fx_len_sq(dx, dy) < fx_wide(kNetCapRadiusSum) * kNetCapRadiusSum) {
+            const fx_t dist = fx_len(dx, dy);
             fx_t nx = fx_div(dx, dist);
             fx_t ny = fx_div(dy, dist);
 
@@ -276,10 +278,52 @@ void Physics::stepBallOnly(Vec2& ballPos, Vec2& ballVel) noexcept {
     ballWorldCollisions(ballPos, ballVel, nullptr, nullptr);
 }
 
+int Physics::freeFlight(Vec2& ballPos, Vec2& ballVel, int most, fx_t floorY) noexcept {
+    if (ballPos.y >= floorY || most <= 0) return 0;
+    // The side of the net the ball is on, as the positions it may take there.
+    fx_t lo, hi;
+    if (ballPos.x <= kNetPositionX - kNetCapRadiusSum) {
+        lo = kLeftPlane + kBallRadius + 1;
+        hi = kNetPositionX - kNetCapRadiusSum;
+    } else if (ballPos.x >= kNetPositionX + kNetCapRadiusSum) {
+        lo = kNetPositionX + kNetCapRadiusSum;
+        hi = kRightPlane - kBallRadius - 1;
+    } else {
+        return 0;
+    }
+    if (ballPos.x < lo || ballPos.x > hi) return 0;
+    if (ballVel.x > 0) most = fx_min(most, (hi - ballPos.x) / ballVel.x);
+    else if (ballVel.x < 0) most = fx_min(most, (ballPos.x - lo) / -ballVel.x);
+    // Free flight is exact integer arithmetic: n steps of y += g/2 + vy,
+    // vy += g add up to the sum below. The height is convex in n, so the
+    // steps that stay above the floor form a prefix.
+    const auto rise = [&](int n) {
+        return fx_wide(n) * ((kBallGravitation >> 1) + ballVel.y)
+               + fx_wide(kBallGravitation) * n * (n - 1) / 2;
+    };
+    int steps = 0;
+    while (steps < most) {
+        const int mid = (steps + most + 1) / 2;
+        if (ballPos.y + rise(mid) < floorY) steps = mid;
+        else most = mid - 1;
+    }
+    ballPos.y += static_cast<fx_t>(rise(steps));
+    ballPos.x += steps * ballVel.x;
+    ballVel.y += steps * kBallGravitation;
+    return steps;
+}
+
 int Physics::stepBallUnread(Vec2& ballPos, Vec2& ballVel, int unread) noexcept {
     ballPos.y = ballPos.y + (kBallGravitation >> 1) + ballVel.y;
     ballPos.x = ballPos.x + ballVel.x;
     ballVel.y = ballVel.y + kBallGravitation;
+    // Most steps of a prediction are free flight: clear of the ground, both
+    // walls and the net column, nothing can deflect the ball.
+    if (ballPos.y + kBallRadius <= kGroundPlaneHeightMax &&
+        ballPos.x - kBallRadius > kLeftPlane && ballPos.x + kBallRadius < kRightPlane &&
+        fx_abs(ballPos.x - kNetPositionX) >= kNetCapRadiusSum) {
+        return 0;
+    }
     Vec2 pos = ballPos, vel = ballVel;
     const int mask = ballWorldCollisions(pos, vel, nullptr, nullptr);
     if (!(mask & unread)) {

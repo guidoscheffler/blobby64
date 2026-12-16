@@ -728,6 +728,53 @@ int testMirrorSymmetryOneStep() {
     return 0;
 }
 
+// ---------------------------------------------------------------------------
+// Free flight in one go equals the same number of single steps.
+// ---------------------------------------------------------------------------
+
+int testFreeFlightMatchesSingleSteps() {
+    Prng rng;
+    rng.seed(0x51de5eedu);
+    const fx_t floors[] = {fx_from_int(380), fx_from_int(250), kBallGroundRestY - 1};
+    long long flights = 0, skipped = 0;
+    for (int round = 0; round < 200000; ++round) {
+        Vec2 pos{fx_t(rng.range(800 * kFxOne + 1)), fx_t(rng.range(480 * kFxOne))};
+        Vec2 vel{fx_t(rng.range(40 * kFxOne)) - 20 * kFxOne,
+                 fx_t(rng.range(40 * kFxOne)) - 20 * kFxOne};
+        if (round % 7 == 0) vel.x = 0;
+        const fx_t floorY = floors[round % 3];
+        const int most = int(rng.range(160));
+        Vec2 fast = pos, fastVel = vel;
+        const int steps = Physics::freeFlight(fast, fastVel, most, floorY);
+        CHECK(steps >= 0 && steps <= most);
+        Vec2 slow = pos, slowVel = vel;
+        for (int i = 0; i < steps; ++i) {
+            // Every one of these steps is free: no deflection, above the floor.
+            CHECK(Physics::stepBallUnread(slow, slowVel, 0) == 0);
+            CHECK(slow.y < floorY);
+        }
+        CHECK(fast.x == slow.x && fast.y == slow.y);
+        CHECK(fastVel.x == slowVel.x && fastVel.y == slowVel.y);
+        // It stops only where the next step is no longer known to be free.
+        if (steps < most && pos.y < floorY) {
+            const fx_t reachX = kBallRadius + kNetRadius;
+            const bool atStart = pos.x <= kBallRadius || pos.x >= kRightPlane - kBallRadius ||
+                                 fx_abs(pos.x - kNetPositionX) < reachX;
+            Physics::stepBallUnread(slow, slowVel, 0);
+            const bool next = slow.y >= floorY || slow.x <= kBallRadius ||
+                              slow.x >= kRightPlane - kBallRadius ||
+                              fx_abs(slow.x - kNetPositionX) < reachX ||
+                              slowVel.x != vel.x;
+            CHECK(atStart || next);
+        }
+        ++flights;
+        skipped += steps;
+    }
+    CHECK(skipped > flights); // the shortcut is exercised
+    std::printf("PASS free flight (%lld flights, %lld steps taken at once)\n", flights, skipped);
+    return 0;
+}
+
 } // namespace
 
 int test_physics() {
@@ -752,6 +799,7 @@ int test_physics() {
     rc |= testBallStuckBetweenBlobbyAndWall();
     rc |= testBallSpin();
     rc |= testMirrorSymmetryOneStep();
+    rc |= testFreeFlightMatchesSingleSteps();
     if (rc == 0) std::puts("PASS physics tests");
     return rc;
 }

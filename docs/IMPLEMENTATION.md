@@ -29,7 +29,9 @@ still needs verification.
 
 The ROM embeds the converted court backgrounds, ball frames and referee whistle
 from `assets/match/`. The two 320×240 RGBA5551 backdrops add 307,200 bytes of
-texture data. The backdrop textures use nearby scenery in place of the painted
+texture data, reduced to five bits per channel with Floyd–Steinberg error
+diffusion so the sky and sand gradients do not band. The backdrop textures use
+nearby scenery in place of the painted
 post and net shadow so Tiny3D can draw both at the court coordinates. To
 regenerate the includes from the unmodified upstream originals in
 `assets/upstream/data/`, run
@@ -73,11 +75,11 @@ original 16 gray skins and passes in front of the scoreboard.
 (0.4 seconds). The impact speed determines the spread and droplet count.
 
 **Shadows** defaults to on for new N64 saves to make jump height easier to
-judge. Existing EEPROM preferences take precedence. The ball and players share
-a 320×20 opacity mask along the sand. Each pixel takes the strongest shadow
-once, so the opening serve does not double-darken the overlap. The three
-buffered masks use 19,200 bytes. The net casts a separate mesh shadow and the
-palm shadows are part of the original artwork.
+judge. Existing EEPROM preferences take precedence. The ball and each player
+cast one soft shadow: a 48×16 opacity texture, built at startup, that the RDP
+scales and blends once per caster. Where two shadows overlap, the sand darkens
+twice. The net casts a separate mesh shadow and the palm shadows are part of
+the original artwork.
 
 The logo drops into place at startup. Menu input skips the introduction.
 The court uses small moving sections of its built-in artwork. Movement,
@@ -250,13 +252,9 @@ game core that produced it. A completed recording contains `B64REC BEGIN` and
 Findings from getting the 3D game screen to actually appear (all also
 commented at the fix sites):
 
-- **Per-frame state lives in `.bss`, not on main's stack.** Stray writes were
-  observed around vsync corrupting main's stack frame (the renderer object and
-  the match state, seen as zeroed/garbled words a few frames into a match,
-  which surfaced as a black game screen and FPU exceptions). Moving `App`,
-  `Renderer3D` and the interpolated `FrameState` to static storage fixed it and
-  keeps the small N64 stack for call frames only. The exact writer was not
-  isolated; treat any new main-stack blob with suspicion.
+- **Per-frame state lives in `.bss`, not on main's stack.** `App`,
+  `Renderer3D` and the interpolated `FrameState` are static, which keeps the
+  small N64 stack for call frames only.
 - **`T3D_FLAG_NO_LIGHT` is unusable with the pinned Tiny3D** (ref
   `2f509c4`): `t3d_state_set_drawflags` packs the flags into the 16-bit RSPQ
   triangle command (`0xC000 | (flags << 8)`), so the `1 << 16` NO_LIGHT bit is

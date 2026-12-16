@@ -107,6 +107,14 @@ public:
     // Returns the deflections the real ball meets in this step.
     static int stepBallUnread(Vec2& ballPos, Vec2& ballVel, int unread) noexcept;
 
+    // Several ball-only steps at once, for predictions: advances the ball by
+    // the largest number of steps, up to `most`, after each of which it is
+    // still above `floorY` and clear of both walls and the net, and returns
+    // that number. The result is exactly that of as many single steps, none
+    // of which meets a deflection. `floorY` must lie above the height where
+    // the ball touches the ground.
+    static int freeFlight(Vec2& ballPos, Vec2& ballVel, int most, fx_t floorY) noexcept;
+
     // Queries (upstream getters)
     Vec2 blobPosition(Side s) const noexcept { return mBlobPos[s]; }
     Vec2 blobVelocity(Side s) const noexcept { return mBlobVel[s]; }

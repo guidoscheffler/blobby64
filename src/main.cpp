@@ -1295,11 +1295,21 @@ void drawDetails(const App& app,const FrameState& fs) {
             rect(x+i*10-2,y+dy,2,1,ocean);
             rect(x+i*10+2,y+dy,2,1,ocean);
         }
+        // The boat sails along the horizon, so it comes out from behind the
+        // cliff and passes behind the rock in the bay (backdrop columns).
+        constexpr int kCliffEnd=81, kRockBegin=92, kRockEnd=103;
+        auto afar=[&](int x,int y,int width,int height,color_t color) {
+            const int left=x<kCliffEnd ? kCliffEnd:x;
+            const int mid=x+width<kRockBegin ? x+width:kRockBegin;
+            if(mid>left) rect(left,y,mid-left,height,color);
+            const int right=x>kRockEnd ? x:kRockEnd;
+            if(x+width>right) rect(right,y,x+width-right,height,color);
+        };
         int boat=int(fmodf(t*4,260));
-        if(boat<85) {
-            rect(83+boat,113,6,1,navy);
-            rect(85+boat,110,1,3,white);
-            rect(86+boat,111,2,2,white);
+        if(boat<93) {
+            afar(75+boat,113,6,1,navy);
+            afar(77+boat,110,1,3,white);
+            afar(78+boat,111,2,2,white);
         }
     } else {
         for(int i=0;i<(fs.cheer>0 ? 7:1);++i) {
@@ -1369,9 +1379,7 @@ int main() {
 
     // Static (.bss), not on main's stack: App, the renderer (~4 KB of
     // mesh/viewport state) and the interpolated FrameState together exceed
-    // what belongs on the N64 stack, and observed stray writes near vsync
-    // corrupt whatever lives in main's frame. Keeping them in .bss makes the
-    // frame state independent of stack placement.
+    // what belongs on the N64 stack.
     static App app;
     static InputSystem input;
     input.init();

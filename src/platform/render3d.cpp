@@ -41,6 +41,14 @@ namespace {
 // View coordinates are world units * kSceneScale so the int16 vertex
 // positions keep sub-pixel precision (see render3d.h).
 constexpr int kSceneScale = 16;
+ShadowBlob gShadowBlob;
+// The diagnostic ROM keeps one guard struct behind each dynamic vertex buffer.
+#ifdef BLOBBY64_MEMORY_TEST
+constexpr int kGuardStructs = 1;
+constexpr uint8_t kGuardByte = 0xA5;
+#else
+constexpr int kGuardStructs = 0;
+#endif
 rspq_syncpoint_t fences[3]{};
 
 // World -> view transforms (y flips: world y grows down, view y grows up).
@@ -175,6 +183,19 @@ void Renderer3D::buildMeshes() noexcept {
             mDomePos[vi][0] = r * cosf(theta);
             mDomePos[vi][1] = y;
             mDomePos[vi][2] = r * sinf(theta);
+            // Two rounded lobes, with a bright sun spot and cooler sky
+            // reflection along the silhouette. Anchored to the moving mesh.
+            const float* p = mDomePos[vi];
+            float nx = p[0], nz = p[2];
+            float ny = p[1] > .55f ? (p[1] - .76f)*3.9f : (p[1] - .27f)*3;
+            float diffuse = fmaxf(0, -.54f*nx + .52f*ny + .72f*nz);
+            float light = fminf(1, .32f + .78f*diffuse);
+            float dx = nx + .36f, dy = ny - .23f;
+            float shine = fmaxf(0, 1 - 5*(dx*dx + dy*dy));
+            float gloss = .78f*shine*shine + .08f*diffuse;
+            mDomeShade[vi][0] = light*(1-gloss); // share of the base color
+            mDomeShade[vi][1] = 255*gloss;       // white highlight
+            mDomeShade[vi][2] = .19f*(1-nz)*p[1]; // sky reflection
             ++vi;
         }
     }
@@ -257,10 +278,14 @@ void Renderer3D::init() noexcept {
     t3d_init((T3DInitParams){});
     buildMeshes();
     mStaticVerts = (T3DVertPacked*)malloc_uncached(sizeof(T3DVertPacked) * 64);
-    mDynVerts[0] = (T3DVertPacked*)malloc_uncached(sizeof(T3DVertPacked) * 1024);
-    mDynVerts[1] = (T3DVertPacked*)malloc_uncached(sizeof(T3DVertPacked) * 1024);
-    mDynVerts[2] = (T3DVertPacked*)malloc_uncached(sizeof(T3DVertPacked) * 1024);
+    for (auto& verts : mDynVerts) {
+        verts = (T3DVertPacked*)malloc_uncached(sizeof(T3DVertPacked) * (kDynVertCapacity / 2 + kGuardStructs));
+#ifdef BLOBBY64_MEMORY_TEST
+        memset(verts + kDynVertCapacity / 2, kGuardByte, sizeof(T3DVertPacked));
+#endif
+    }
     mViewport = t3d_viewport_create_buffered(3);
+    gShadowBlob.build();
     for(int i=0;i<64;++i) {
         float a=(i%16)*6.2831853f/16, b=(i/16)*6.2831853f/12;
         hemisphere[i][0]=sinf(b)*cosf(a);
@@ -352,24 +377,30 @@ void Renderer3D::drawCourt(const FrameState& st, int frameIdx) noexcept {
 
 void Renderer3D::drawFrame(const FrameState& st,int frameIdx) noexcept {
     if (st.showShadow) {
-        // Keep one aligned DMA source per buffered display frame.
-        static ShadowMask masks[3];
-        ShadowMask& mask = masks[unsigned(frameIdx) % 3];
-        memset(&mask, 0, sizeof(mask));
-        for (int s = 0; s < 2; ++s) {
-            mask.add(st.blobX[s], kGroundY - st.blobY[s] - kBlobbyBaseOffset,
-                     56 + 8*st.blobSquash[s], 17);
-        }
-        mask.add(st.ballX, kGroundY - st.ballY - 31.5f, 38, 12);
-        data_cache_hit_writeback(&mask, sizeof(mask));
-        surface_t shadows = surface_make_linear(mask.alpha, FMT_I8,
-                                                ShadowMask::width, ShadowMask::height);
+        // One soft blob texture, scaled and blended by the RDP per caster.
+        surface_t blob = surface_make_linear(gShadowBlob.alpha, FMT_I8,
+                                             ShadowBlob::width, ShadowBlob::height);
         rdpq_mode_push();
         rdpq_set_mode_standard();
-        rdpq_mode_combiner(RDPQ_COMBINER1((0,0,0,PRIM), (0,0,0,TEX0)));
-        rdpq_set_prim_color((color_t){49, 26, 22, 255});
+        rdpq_mode_filter(FILTER_BILINEAR);
+        rdpq_mode_combiner(RDPQ_COMBINER1((0,0,0,PRIM), (TEX0,0,PRIM,0)));
         rdpq_mode_blender(RDPQ_BLENDER_MULTIPLY);
-        rdpq_tex_blit(&shadows, 0, ShadowMask::top, nullptr);
+        auto cast = [&](float worldX, float clearance, float radius, float depth) {
+            const ShadowBlob::Placement p = ShadowBlob::place(worldX, clearance, radius, depth);
+            rdpq_set_prim_color((color_t){49, 26, 22, p.strength});
+            rdpq_blitparms_t parms{};
+            parms.cx = ShadowBlob::width / 2;
+            parms.cy = ShadowBlob::height / 2;
+            parms.scale_x = p.scaleX;
+            parms.scale_y = p.scaleY;
+            parms.filtering = true;
+            rdpq_tex_blit(&blob, p.x, p.y, &parms);
+        };
+        for (int s = 0; s < 2; ++s) {
+            cast(st.blobX[s], kGroundY - st.blobY[s] - kBlobbyBaseOffset,
+                 56 + 8*st.blobSquash[s], 17);
+        }
+        cast(st.ballX, kGroundY - st.ballY - 31.5f, 38, 12);
         rdpq_mode_pop();
     }
 
@@ -388,6 +419,16 @@ void Renderer3D::drawFrame(const FrameState& st,int frameIdx) noexcept {
         t3d_tri_sync();
     }
     drawDynamic(st, frameIdx);
+#ifdef BLOBBY64_MEMORY_TEST
+    // A write past the vertex capacity lands in the guard struct.
+    const uint8_t* guard = (const uint8_t*)(mDynVerts[unsigned(frameIdx)%3] + kDynVertCapacity / 2);
+    for (unsigned i = 0; i < sizeof(T3DVertPacked); ++i) {
+        if (guard[i] != kGuardByte) {
+            debugf("MEM FAIL vertex buffer %u byte %u\n", unsigned(frameIdx)%3, i);
+            abort();
+        }
+    }
+#endif
     t3d_tri_sync();
     fences[unsigned(frameIdx)%3]=rspq_syncpoint_new();
 }
@@ -395,7 +436,7 @@ void Renderer3D::drawFrame(const FrameState& st,int frameIdx) noexcept {
 void Renderer3D::drawDynamic(const FrameState& st, int frameIdx) noexcept {
     T3DVertPacked* buf = mDynVerts[unsigned(frameIdx)%3];
     VertWriter w;
-    w.begin(buf, 1024);
+    w.begin(buf, kDynVertCapacity);
 
     // ---- Flat section: shadows, blood, eyes, marker (zero normals, white
     // ambient => vertex colors pass through unchanged) ----
@@ -409,8 +450,12 @@ void Renderer3D::drawDynamic(const FrameState& st, int frameIdx) noexcept {
         constexpr int count = 14;
         for (int i = 0; i < count; ++i) {
             float wave = sinf(st.oscPhase * 31.41593f + i*2.4f);
-            float x = 89 + (i*37)%57 + wave;
+            float x = 89 + (i*37)%57;
             float y = 116 + (i*7)%12;
+            // The rock in the bay stands in the top rows up to column 102;
+            // a glint there moves to open water right of it.
+            if (y < 119 && x < 108) x = 108;
+            x += wave;
             float half = 1.8f + 1.4f*wave;
             uint32_t color = 0xc3f7ff00 | uint32_t(88 + 80*wave);
             int cx = vxi(x*900/320 - 50), cy = vyi(y*660/240 - 80);
@@ -556,7 +601,19 @@ void Renderer3D::drawDynamic(const FrameState& st, int frameIdx) noexcept {
         const float baseY = st.blobY[s] + kBlobbyBaseOffset;
 
         const int domeStart = w.count();
-        const int domeVerts = (kDomeRings + 1) * kDomeSegs;
+        const int domeVerts = kDomeVerts;
+        // The colors only change with the base color (color cycling).
+        const uint32_t base = rgba(r, g, b);
+        if (base != mDomeBase[s]) {
+            mDomeBase[s] = base;
+            for (int v = 0; v < domeVerts; ++v) {
+                const float* k = mDomeShade[v];
+                auto channel = [k](float value, float reflection) {
+                    return uint8_t(fminf(value*k[0] + k[1] + k[2]*reflection, 255));
+                };
+                mDomeColor[s][v] = rgba(channel(r, 94), channel(g, 190), channel(b, 255));
+            }
+        }
         for (int v = 0; v < domeVerts; ++v) {
             const float* p = mDomePos[v];
             int x = vxi(st.blobX[s] + p[0] * rx + p[1]*st.lean[s]);
@@ -564,21 +621,7 @@ void Renderer3D::drawDynamic(const FrameState& st, int frameIdx) noexcept {
             float rim = fmaxf(0, 1 - 4*p[1]) * p[0]*p[0];
             int y = vyi(baseY - p[1] * ry - rim*10);
             int z = (int)(p[2] * rz * kSceneScale);
-            // Two rounded lobes, with a bright sun spot and cooler sky
-            // reflection along the silhouette. Anchored to the moving mesh.
-            float nx = p[0], nz = p[2];
-            float ny = p[1] > .55f ? (p[1] - .76f)*3.9f : (p[1] - .27f)*3;
-            float diffuse = fmaxf(0, -.54f*nx + .52f*ny + .72f*nz);
-            float light = fminf(1, .32f + .78f*diffuse);
-            float dx = nx + .36f, dy = ny - .23f;
-            float shine = fmaxf(0, 1 - 5*(dx*dx + dy*dy));
-            float gloss = .78f*shine*shine + .08f*diffuse;
-            float sky = .19f*(1-nz)*p[1];
-            auto channel = [&](float value, float reflection) {
-                float c = value*light*(1-gloss) + 255*gloss + sky*reflection;
-                return uint8_t(fminf(c, 255));
-            };
-            w.vert(x, y, z, rgba(channel(r, 94), channel(g, 190), channel(b, 255)));
+            w.vert(x, y, z, mDomeColor[s][v]);
         }
         w.padToEven();
         t3d_vert_load(buf + domeStart / 2, 0, w.count() - domeStart);

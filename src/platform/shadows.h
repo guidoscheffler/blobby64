@@ -7,37 +7,47 @@
 
 namespace blobby64::platform {
 
-// Only the narrow strip around the court floor needs an opacity mask.
-struct alignas(16) ShadowMask {
-    static constexpr int width = 320;
-    static constexpr int top = 196;
-    static constexpr int height = 20;
-    uint8_t alpha[height][width];
+// Soft ground shadow: one small opacity texture, built at startup, that the
+// RDP scales and blends once per caster.
+struct ShadowBlob {
+    static constexpr int width = 48;
+    static constexpr int height = 16;
+    // Texels from the centre to the rim. One texel stays clear at each edge
+    // so that filtering fades to nothing.
+    static constexpr float kHalfX = width / 2 - 1;
+    static constexpr float kHalfY = (height / 2 - 1) / 1.05f;
+    // The light comes from the left: the far side of a shadow lies lower.
+    static constexpr float kShear = .29f;
 
-    void add(float worldX, float clearance, float radius, float depth) noexcept {
-        const float lift = fminf(1, fmaxf(0, clearance / 500));
-        // Same orthographic projection and light direction for every caster.
-        const float cx = (worldX + 50 + 12 + 24*lift) * (width / 900.0f);
-        const float cy = (500 + 80 - 2 - 10*lift) * (240.0f / 660) - top;
-        const float rx = radius * (1 - .27f*lift) * (width / 900.0f);
-        const float invX = 1 / rx;
-        const float invY = 660.0f / (240 * depth);
-        const float strength = 190 - 100*lift;
-        const int start = int(fmaxf(0, cx-rx));
-        const int end = int(fminf(width, cx+rx+1));
-        for (int x = start; x < end; ++x) {
-            const float dx = x + .5f - cx;
-            const float u = dx * invX;
-            const float center = cy - .09f*dx;
-            for (int y = 0; y < height; ++y) {
-                const float v = (y + .5f - center) * invY;
+    alignas(16) uint8_t alpha[height][width];
+
+    void build() noexcept {
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const float u = (x + .5f - width / 2) / kHalfX;
+                const float v = (y + .5f - height / 2) / kHalfY + kShear*u;
                 const float falloff = 1 - u*u - v*v;
-                if (falloff <= 0) continue;
-                // Keep the darkest contribution. Overlap never shades sand twice.
-                const uint8_t opacity = uint8_t(strength * falloff * falloff);
-                if (opacity > alpha[y][x]) alpha[y][x] = opacity;
+                alpha[y][x] = falloff > 0 ? uint8_t(255 * falloff * falloff) : 0;
             }
         }
+    }
+
+    struct Placement {
+        float x, y;           // screen position of the centre
+        float scaleX, scaleY; // texture scale
+        uint8_t strength;     // opacity at the centre
+    };
+
+    // Same orthographic projection and light direction for every caster.
+    static Placement place(float worldX, float clearance, float radius, float depth) noexcept {
+        const float lift = fminf(1, fmaxf(0, clearance / 500));
+        Placement p;
+        p.x = (worldX + 50 + 12 + 24*lift) * (320 / 900.0f);
+        p.y = (500 + 80 - 2 - 10*lift) * (240.0f / 660);
+        p.scaleX = radius * (1 - .27f*lift) * (320 / 900.0f) / kHalfX;
+        p.scaleY = depth * (240.0f / 660) / kHalfY;
+        p.strength = uint8_t(190 - 100*lift);
+        return p;
     }
 };
 

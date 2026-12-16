@@ -105,13 +105,21 @@ private:
     void buildNet() noexcept;
     void drawDynamic(const FrameState& st, int frameIdx) noexcept;
 
-    float mDomePos[80][3] = {};
+    static constexpr int kDomeVerts = (kDomeRings + 1) * kDomeSegs;
+    // Logical vertices per dynamic buffer; a T3DVertPacked holds two.
+    static constexpr int kDynVertCapacity = 1024;
+    float mDomePos[kDomeVerts][3] = {};
+    // Per-vertex shading terms of the blob, fixed for the mesh, and the
+    // colors they give for the base color last used on each side.
+    float mDomeShade[kDomeVerts][3] = {};
+    uint32_t mDomeColor[2][kDomeVerts] = {};
+    uint32_t mDomeBase[2] = {0, 0}; // 0 never matches: packed colors end in 0xFF
     float mBallPos[63][3] = {};
     uint16_t mBallIdx[384] = {};
     int mBallIdxCount = 0;
 
     T3DVertPacked* mStaticVerts = nullptr; // CPU-side static geometry
-    T3DVertPacked* mDynVerts[3] = {nullptr, nullptr};
+    T3DVertPacked* mDynVerts[3] = {};
 
     // Static net geometry.
     int mStaticCapStart = 0;
