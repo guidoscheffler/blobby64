@@ -4,7 +4,7 @@ A port of [Blobby Volley 2](https://github.com/danielknobe/blobbyvolley2) to the
 Nintendo 64.
 
 <p align="center">
-  <img src="docs/images/gameplay.png" width="640" alt="Blobby 64 gameplay: both blobs jump at the net for the ball on the beach court, score 3 to 1">
+  <img src="docs/images/gameplay.gif" width="640" alt="Blobby 64 gameplay: the blue and red blobs trade shots over the net on the beach court">
 </p>
 
 Blobby 64 is a standalone N64 ROM built with
@@ -24,6 +24,10 @@ Richard Bertrand ([blobbyvolley.de](http://blobbyvolley.de)).
 - Rumble Pak support
 - Settings saved to cartridge EEPROM
 - 320×240 display, 50/60 Hz region-aware timing, 4 MB RDRAM (no Expansion Pak)
+
+<p align="center">
+  <img src="docs/images/settings.png" width="640" alt="Blobby 64 Options menu showing the Gameplay tab and its match settings">
+</p>
 
 ## Quick start
 
