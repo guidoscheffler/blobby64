@@ -1,7 +1,11 @@
-# Blobby 64
+<h1 align="center">
+  <img src="docs/images/itch/itch-banner.png" width="640" alt="Blobby 64">
+</h1>
 
 A port of [Blobby Volley 2](https://github.com/danielknobe/blobbyvolley2) to the
 Nintendo 64.
+
+[Blobby 64 on itch.io](https://guidoscheffler.itch.io/blobby-64)
 
 <p align="center">
   <img src="docs/images/gameplay.gif" width="640" alt="Blobby 64 gameplay: the blue and red blobs trade shots over the net on the beach court">
